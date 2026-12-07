@@ -24,9 +24,15 @@
   #presets button span { position: absolute; left: 6px; bottom: 4px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
   #panel { width: 320px; height: 100%; overflow-y: auto; background: #181818; border-left: 1px solid #262626; }
   .lil-gui.root { --width: 320px; width: 100% !important; }
+  #loader { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #111; }
+  #loader h1 { margin: 0; font-size: clamp(22px, 5vw, 44px); font-weight: 600; letter-spacing: -0.02em; color: #e9e6ff; }
+  #loader .ch { display: inline-block; opacity: 0; }
+  #loader .bar { width: min(240px, 60vw); height: 3px; border-radius: 2px; transform: scaleX(0); background: linear-gradient(90deg, #5a2c2a, #ff8a73, #32d97c, #4fb4ff, #bdb8ff); }
+  @media (prefers-reduced-motion: reduce) { #loader .ch { opacity: 1; } #loader .bar { transform: none; } }
 </style>
 </head>
 <body>
+<div id="loader" role="status" aria-label="Loading Thermal Grain Studio"><h1>Thermal Grain Studio</h1><div class="bar"></div></div>
 <div id="app">
   <div id="stage">
     <div id="wrap"><canvas id="gl"></canvas></div>
@@ -50,6 +56,24 @@
 </div>
 
 <script type="module">
+// ---------------------------------------------------------------------------
+// Loading screen (anime.js): plays while the app sets up, fades out at the end of this script
+// ---------------------------------------------------------------------------
+const { animate, stagger } = await import('https://cdn.jsdelivr.net/npm/animejs@5.0.0/+esm').catch(() => ({}));
+const loader = document.getElementById('loader');
+const loaderTitle = loader.querySelector('h1');
+loaderTitle.innerHTML = [...loaderTitle.textContent].map(c => `<span class="ch">${c === ' ' ? '&nbsp;' : c}</span>`).join('');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const intro = animate && !calm ? Promise.all([
+  animate('#loader .ch', { opacity: [0, 1], translateY: ['0.6em', 0], delay: stagger(35), duration: 700, ease: 'outExpo' }),
+  animate('#loader .bar', { scaleX: [0, 1], duration: 1300, ease: 'inOutQuad' }),
+]) : Promise.resolve();
+async function hideLoader() {
+  await intro;
+  if (animate && !calm) await animate(loader, { opacity: 0, duration: 500, ease: 'outQuad' });
+  loader.remove();
+}
+
 // ---------------------------------------------------------------------------
 // Shader
 // ---------------------------------------------------------------------------
@@ -287,7 +311,7 @@ let stops = PRESETS['Ember Arcs'].stops.map(s => ({ pos: s[0], color: s[1] }));
 const canvas = document.getElementById('gl');
 const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
 const statusEl = document.getElementById('status');
-if (!gl) { statusEl.textContent = 'WebGL2 is not available in this browser.'; throw new Error('no webgl2'); }
+if (!gl) { loader.remove(); statusEl.textContent = 'WebGL2 is not available in this browser.'; throw new Error('no webgl2'); }
 
 function sh(type, src) {
   const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -530,9 +554,6 @@ try {
   document.getElementById('panel').innerHTML = '<p style="padding:16px;color:#999">Controls library failed to load. Presets and export still work.</p>';
 }
 
-// anime.js: on CDN failure `animate` is undefined, so guard calls with animate?.(...)
-const { animate } = await import('https://cdn.jsdelivr.net/npm/animejs@5.0.0/+esm').catch(() => ({}));
-
 // ---------------------------------------------------------------------------
 // Buttons
 // ---------------------------------------------------------------------------
@@ -644,6 +665,8 @@ document.getElementById('gif').onclick = async () => {
   } catch (e) { console.warn(e); statusEl.textContent = 'GIF export failed, see console.'; }
   busy = false;
 };
+
+hideLoader();
 </script>
 </body>
 </html>
