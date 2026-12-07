@@ -530,6 +530,9 @@ try {
   document.getElementById('panel').innerHTML = '<p style="padding:16px;color:#999">Controls library failed to load. Presets and export still work.</p>';
 }
 
+// anime.js: on CDN failure `animate` is undefined, so guard calls with animate?.(...)
+const { animate } = await import('https://cdn.jsdelivr.net/npm/animejs@5.0.0/+esm').catch(() => ({}));
+
 // ---------------------------------------------------------------------------
 // Buttons
 // ---------------------------------------------------------------------------
