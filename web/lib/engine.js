@@ -1,0 +1,204 @@
+// Thermal render engine: framework-free, ported from the original index.html.
+import { VERT, FRAG, MODES, BASE, PRESETS } from "./engine-core"
+
+export { MODES, PRESETS }
+
+// e eases 0 -> 1 -> 0 over one loop, so every loop starts and ends at rest
+export const MOTIONS = {
+  None: () => {},
+  "Heat up & cool": (P, e) => { P.gain *= e },
+  Breathe: (P, e, a) => { P.scale *= 1 + 0.3 * a * e },
+  Swing: (P, e, a) => { P.rotation += 1.2 * a * e },
+  Melt: (P, e, a) => { P.warp += 0.5 * a * e; P.heatNoise += 0.5 * a * e },
+  Drift: (P, e, a) => { P.offsetX += 0.7 * a * e },
+  Smear: (P, e, a) => { P.smear += 0.6 * a * e },
+  Bloom: (P, e, a) => { P.soft *= 1 + 0.8 * a * e; P.size *= 1 + 0.25 * a * e },
+}
+
+const UNIFORMS = ["uRes", "uFlow", "uPhase", "uFrame", "uFade", "uMode", "uOffset", "uRot", "uRotWobble", "uScale", "uStretch", "uWarp", "uWarpScale", "uMotion", "uSeed",
+  "uCount", "uSpacing", "uSize", "uBend", "uSoft", "uBreakup", "uSmear", "uSmearAngle", "uThresh", "uHeatNoise", "uGain", "uGamma", "uHalo",
+  "uGrain", "uGrainSize", "uVignette", "uBlurGrain", "uBg", "uRamp"]
+const hex = (h) => { const n = parseInt(h.replace("#", ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255] }
+const tick = () => new Promise((r) => setTimeout(r, 0))
+
+/** Returns null when WebGL2 is unavailable. `canvas` is the hidden render target. */
+export function createEngine(canvas) {
+  const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false })
+  if (!gl) return null
+
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s))
+    return s
+  }
+  const prog = gl.createProgram()
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT))
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG))
+  gl.linkProgram(prog)
+  gl.useProgram(prog)
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+  const aLoc = gl.getAttribLocation(prog, "a")
+  gl.enableVertexAttribArray(aLoc)
+  gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0)
+  const U = Object.fromEntries(UNIFORMS.map((n) => [n, gl.getUniformLocation(prog, n)]))
+
+  const rampTex = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, rampTex)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+  const params = { ...BASE }
+  let stops = []
+
+  function buildRamp() {
+    const s = [...stops].sort((a, b) => a.pos - b.pos)
+    const N = 512, data = new Uint8Array(N * 4)
+    const k = 1 + params.hardness * 5 // band crispness
+    for (let i = 0; i < N; i++) {
+      const t = i / (N - 1)
+      let j = 0; while (j < s.length - 1 && t > s[j + 1].pos) j++
+      const a = s[j], b = s[Math.min(j + 1, s.length - 1)]
+      let f = b.pos > a.pos ? (t - a.pos) / (b.pos - a.pos) : 0
+      f = Math.min(1, Math.max(0, f))
+      f = Math.min(1, Math.max(0, (f - 0.5) * k + 0.5))
+      f = f * f * (3 - 2 * f)
+      const ca = hex(a.color), cb = hex(b.color)
+      for (let c = 0; c < 3; c++) data[i * 4 + c] = Math.round(ca[c] + (cb[c] - ca[c]) * f)
+      data[i * 4 + 3] = 255
+    }
+    // contour blend: 3 box-blur passes along the ramp ~ gaussian, widens every color transition
+    const r = Math.round(params.blend * 48)
+    for (let pass = 0; pass < 3 && r > 0; pass++) {
+      const src = data.slice()
+      for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) {
+        let sum = 0
+        for (let j = -r; j <= r; j++) sum += src[Math.min(N - 1, Math.max(0, i + j)) * 4 + c]
+        data[i * 4 + c] = sum / (2 * r + 1)
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, rampTex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+  }
+
+  function render(w, h, phase, frame, fade = 1) {
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+    gl.viewport(0, 0, w, h)
+    const P = { ...params }
+    MOTIONS[params.motionPreset](P, 0.5 - 0.5 * Math.cos(phase), params.motionAmt)
+    const ft = P.flow * phase * P.duration / (Math.PI * 2) // ponytail: flow drift is linear, so loops only stay seamless at flow 0
+    gl.uniform2f(U.uRes, w, h)
+    gl.uniform1f(U.uPhase, phase)
+    gl.uniform2f(U.uFlow, Math.cos(P.flowAngle) * ft, Math.sin(P.flowAngle) * ft)
+    gl.uniform1f(U.uFrame, frame % 997)
+    gl.uniform1f(U.uFade, fade)
+    gl.uniform1i(U.uMode, MODES[P.mode])
+    gl.uniform2f(U.uOffset, P.offsetX, P.offsetY)
+    gl.uniform1f(U.uRot, P.rotation)
+    const f1 = { uRotWobble: "rotWobble", uScale: "scale", uStretch: "stretch", uWarp: "warp", uWarpScale: "warpScale", uMotion: "motion", uSeed: "seed",
+      uCount: "count", uSpacing: "spacing", uSize: "size", uBend: "bend", uSoft: "soft", uBreakup: "breakup", uSmear: "smear", uSmearAngle: "smearAngle",
+      uThresh: "thresh", uHeatNoise: "heatNoise", uGain: "gain", uGamma: "gamma", uHalo: "halo", uGrain: "grain", uGrainSize: "grainSize",
+      uVignette: "vignette", uBlurGrain: "blurGrain" }
+    for (const u in f1) gl.uniform1f(U[u], P[f1[u]])
+    gl.uniform3fv(U.uBg, hex(P.bg).map((v) => v / 255))
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rampTex)
+    gl.uniform1i(U.uRamp, 0)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  // Preview loop: one render per frame, copied into every mockup slot (all slots in a template share a size)
+  let paused = false, busy = false, frameCount = 0, simT = 0, last = performance.now(), slots = [], raf = 0
+  const phaseNow = () => simT / params.duration * Math.PI * 2
+  function loop(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now
+    if (params.speed > 0 && !paused) { simT += dt * params.speed; frameCount++ }
+    if (!busy && slots.length) {
+      const r = slots[0].c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const w = Math.max(2, Math.round(r.width * dpr)), h = Math.max(2, Math.round(r.height * dpr))
+      render(w, h, phaseNow(), frameCount)
+      for (const s of slots) { if (s.c.width !== w || s.c.height !== h) { s.c.width = w; s.c.height = h } s.ctx.drawImage(canvas, 0, 0) }
+    }
+    raf = requestAnimationFrame(loop)
+  }
+  raf = requestAnimationFrame(loop)
+
+  function applyPreset(name) {
+    Object.assign(params, BASE, PRESETS[name])
+    delete params.stops
+    stops = PRESETS[name].stops.map(([pos, color]) => ({ pos, color }))
+    buildRamp()
+  }
+
+  // ponytail: speed rounds to whole cycles per export so the loop closes; speed 0 exports a still clip
+  const exPhase = (i, n) => params.speed > 0 ? (i / n) * Math.PI * 2 * Math.max(1, Math.round(params.speed)) : phaseNow()
+  const exFrame = (i) => params.speed > 0 ? i : frameCount
+  function fadeAt(i, n) {
+    if (!params.fade) return 1
+    const fF = Math.max(1, Math.round(params.fadeDur * params.fps))
+    const e = (x) => x * x * (3 - 2 * x)
+    return Math.min(1, e(Math.min(1, i / fF)), e(Math.min(1, (n - 1 - i) / fF)))
+  }
+  const exclusive = (fn) => async (...a) => { busy = true; try { return await fn(...a) } finally { busy = false } }
+
+  return {
+    params,
+    get stops() { return stops },
+    setStops(next) { stops = next; buildRamp() },
+    buildRamp,
+    applyPreset,
+    /** Renders each preset once and returns [{ name, url }] thumbnails. Leaves the last preset applied. */
+    thumbs: () => Object.keys(PRESETS).map((name) => { applyPreset(name); render(160, 160, 0, 0); return { name, url: canvas.toDataURL("image/jpeg", 0.85) } }),
+    setSlots(canvases) { slots = canvases.map((c) => ({ c, ctx: c.getContext("2d") })) },
+    setPaused(p) { paused = p },
+    restart() { simT = 0 },
+    randomize() {
+      const r = (a, b) => a + Math.random() * (b - a)
+      Object.assign(params, { seed: r(0, 100), warp: r(0.05, 0.3), bend: r(-0.8, 0.9), rotation: r(-1.2, 1.2), count: Math.round(r(4, 14)),
+        spacing: r(0.05, 0.5), soft: r(0.7, 1.6), breakup: r(0, 0.6) })
+    },
+    exportPNG: exclusive(async (w, h) => {
+      render(w, h, phaseNow(), frameCount)
+      return new Promise((r) => canvas.toBlob(r, "image/png"))
+    }),
+    exportMP4: exclusive(async (w, h, onProgress) => {
+      if (!("VideoEncoder" in window)) throw new Error("MP4 export needs Chrome, Edge or Safari 17+ (WebCodecs).")
+      const { Muxer, ArrayBufferTarget } = await import("mp4-muxer")
+      const fps = params.fps, n = Math.round(params.duration * fps)
+      const target = new ArrayBufferTarget()
+      const muxer = new Muxer({ target, video: { codec: "avc", width: w, height: h }, fastStart: "in-memory" })
+      let err = null
+      const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => { err = e } })
+      enc.configure({ codec: w > 1920 ? "avc1.640033" : "avc1.640028", width: w, height: h, bitrate: w > 1920 ? 40e6 : 16e6, framerate: fps })
+      for (let i = 0; i < n; i++) {
+        render(w, h, exPhase(i, n), exFrame(i), fadeAt(i, n))
+        const vf = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) })
+        enc.encode(vf, { keyFrame: i % (fps * 2) === 0 }); vf.close()
+        if (err) throw err
+        if (i % 5 === 0) { onProgress(i / n); await tick() }
+        while (enc.encodeQueueSize > 8) await tick()
+      }
+      await enc.flush(); muxer.finalize()
+      return new Blob([target.buffer], { type: "video/mp4" })
+    }),
+    exportGIF: exclusive(async (onProgress) => {
+      const { GIFEncoder, quantize, applyPalette } = await import("gifenc")
+      const gw = Number(params.gifWidth), gh = Math.round(gw * 9 / 16)
+      const fps = Math.min(params.fps, 25), n = Math.round(params.duration * fps)
+      const ctx = Object.assign(document.createElement("canvas"), { width: gw, height: gh }).getContext("2d", { willReadFrequently: true })
+      const gif = GIFEncoder()
+      for (let i = 0; i < n; i++) {
+        render(gw, gh, exPhase(i, n), exFrame(i), fadeAt(i, n))
+        ctx.drawImage(canvas, 0, 0)
+        const { data } = ctx.getImageData(0, 0, gw, gh)
+        const pal = quantize(data, 256)
+        gif.writeFrame(applyPalette(data, pal), gw, gh, { palette: pal, delay: Math.round(1000 / fps) })
+        if (i % 3 === 0) { onProgress(i / n); await tick() }
+      }
+      gif.finish()
+      return new Blob([gif.bytes()], { type: "image/gif" })
+    }),
+    destroy() { cancelAnimationFrame(raf) },
+  }
+}

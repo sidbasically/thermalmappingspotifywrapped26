@@ -127,3 +127,19 @@
     @apply font-sans;
     }
 }
+/* Mockup templates (artwork, not UI chrome): text is sized in cqw so it scales with the card */
+.m { position: relative; container-type: size; overflow: hidden; display: flex; flex-direction: column; flex: none; background: #f4f4f4; color: #111; box-shadow: 0 2px 10px rgb(0 0 0 / .12); }
+.m.dark { background: #000; color: #fff; }
+.m .slot { display: block; width: 100%; flex: 1; min-height: 0; }
+.m .txt { padding: 7cqw; display: flex; flex-direction: column; justify-content: space-between; }
+.m h2 { margin: 0; font-weight: 400; font-size: 9cqw; line-height: 1.1; letter-spacing: -0.02em; }
+.m p { margin: 0; font-weight: 600; font-size: 4cqw; }
+.m [contenteditable]:focus { outline: 1px dashed currentColor; }
+.m.poster { height: min(62vh, 560px, 58cqw); aspect-ratio: 3 / 4; }
+.m.poster:not(.bleed) .txt { height: 46%; }
+.m.story { height: min(74vh, 760px, 160cqw); aspect-ratio: 9 / 16; }
+.m.story h2 { font-size: 13cqw; }
+.m.square { height: min(64vh, 560px, 90cqw); aspect-ratio: 1; }
+.m.full { width: min(100%, 1100px); aspect-ratio: 16 / 9; }
+.m.bleed .slot { position: absolute; inset: 0; height: 100%; }
+.m.bleed .txt { position: relative; height: 100%; color: #fff; text-shadow: 0 1px 14px rgb(0 0 0 / .35); }
