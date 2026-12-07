@@ -5,27 +5,53 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Thermal Grain Studio</title>
 <style>
-  :root { color-scheme: dark; }
+  :root { color-scheme: light; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
-  #app { display: flex; height: 100%; }
-  #stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; gap: 14px; min-width: 0; }
-  #wrap { width: 100%; max-width: 1280px; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #1e1e1e; }
-  canvas#gl { width: 100%; height: 100%; display: block; }
-  #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
-  #bar button, #bar select { background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 8px; padding: 7px 12px; font: inherit; cursor: pointer; }
-  #bar button:hover { background: #2c2c2c; }
-  #bar button.primary { background: #e9e6ff; color: #111; border-color: #e9e6ff; }
-  #status { min-height: 18px; color: #9a9a9a; font-size: 12px; }
-  #presets { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  #presets button { width: 120px; height: 68px; border-radius: 8px; border: 2px solid transparent; padding: 0; overflow: hidden; cursor: pointer; background: #1e1e1e; position: relative; }
-  #presets button.on { border-color: #e9e6ff; }
+  html, body { margin: 0; height: 100%; background: #f2f2f2; color: #111; font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #top { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: #fff; border-bottom: 1px solid #e3e3e3; flex-wrap: wrap; }
+  #top b { font-size: 13px; margin-right: auto; }
+  #bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #bar button, #bar select { background: #fff; color: #111; border: 1px solid #d6d6d6; border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  #bar button:hover { background: #f0f0f0; }
+  #bar button.primary { background: #111; color: #fff; border-color: #111; }
+  #status { color: #777; font-size: 11px; }
+  #app { flex: 1; display: flex; min-height: 0; gap: 12px; padding: 12px; }
+  aside { width: 260px; overflow-y: auto; background: #fff; border-radius: 12px; border: 1px solid #e3e3e3; }
+  aside h3 { margin: 0; padding: 12px 14px 8px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #555; }
+  #presets { display: grid; grid-template-columns: repeat(4, 44px); gap: 10px; padding: 0 14px 14px; }
+  #presets button { width: 44px; height: 44px; border-radius: 50%; border: 2px solid transparent; padding: 0; overflow: hidden; cursor: pointer; background: #ddd; }
+  #presets button.on { border-color: #111; }
   #presets button img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  #presets button span { position: absolute; left: 6px; bottom: 4px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
-  #panel { width: 320px; height: 100%; overflow-y: auto; background: #181818; border-left: 1px solid #262626; }
-  .lil-gui.root { --width: 320px; width: 100% !important; }
-  #loader { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #111; }
-  #loader h1 { margin: 0; font-size: clamp(22px, 5vw, 44px); font-weight: 600; letter-spacing: -0.02em; color: #e9e6ff; }
+  #presets button span { display: none; }
+  #templates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 14px 14px; }
+  #templates button { aspect-ratio: 1; border: 1px solid #ddd; border-radius: 8px; background: #fafafa; font: inherit; font-size: 10px; cursor: pointer; padding: 4px; }
+  #templates button.on { background: #111; color: #fff; border-color: #111; }
+  #stage { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 28px; padding: 32px; overflow: hidden; background: #e8e8e8; border: 6px solid #111; border-radius: 14px; }
+  #panel { width: 300px; }
+  .lil-gui.root { --width: 300px; width: 100% !important; }
+  #panel .lil-gui { --background-color: #fff; --text-color: #222; --title-background-color: #fff; --title-text-color: #111; --widget-color: #eee; --hover-color: #e2e2e2; --focus-color: #d6d6d6; --number-color: #111; --string-color: #111; }
+  body.clean aside { display: none; }
+  #dock { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 6px 12px; z-index: 5; }
+  /* mockup templates: text sizes in cqw so they scale with the card */
+  .m { position: relative; container-type: size; overflow: hidden; display: flex; flex-direction: column; background: #f4f4f4; color: #111; box-shadow: 0 2px 10px rgba(0,0,0,.12); flex: none; }
+  .m.dark { background: #000; color: #fff; }
+  .m .slot { display: block; width: 100%; flex: 1; min-height: 0; }
+  .m .txt { padding: 7cqw; display: flex; flex-direction: column; justify-content: space-between; }
+  .m h2 { margin: 0; font-weight: 400; font-size: 9cqw; line-height: 1.1; letter-spacing: -0.02em; }
+  .m p { margin: 0; font-weight: 600; font-size: 4cqw; }
+  .m [contenteditable]:focus { outline: 1px dashed currentColor; }
+  .m.poster { height: min(62vh, 560px); aspect-ratio: 3 / 4; }
+  .m.poster:not(.bleed) .txt { height: 46%; }
+  .m.story { height: min(78vh, 760px); aspect-ratio: 9 / 16; }
+  .m.square { height: min(64vh, 560px); aspect-ratio: 1; }
+  .m.full { width: min(100%, 1100px); aspect-ratio: 16 / 9; }
+  .m.bleed .slot { position: absolute; inset: 0; height: 100%; }
+  .m.bleed .txt { position: relative; height: 100%; color: #fff; text-shadow: 0 1px 14px rgba(0,0,0,.35); }
+  .m.story h2 { font-size: 13cqw; }
+  @media (max-width: 900px) { #app { flex-direction: column; } aside, #panel { width: auto; max-height: 40vh; } #stage { min-height: 70vh; } }
+  #loader { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #f2f2f2; }
+  #loader h1 { margin: 0; font-size: clamp(22px, 5vw, 44px); font-weight: 600; letter-spacing: -0.02em; color: #111; }
   #loader .ch { display: inline-block; opacity: 0; }
   #loader .bar { width: min(240px, 60vw); height: 3px; border-radius: 2px; transform: scaleX(0); background: linear-gradient(90deg, #5a2c2a, #ff8a73, #32d97c, #4fb4ff, #bdb8ff); }
   @media (prefers-reduced-motion: reduce) { #loader .ch { opacity: 1; } #loader .bar { transform: none; } }
@@ -33,10 +59,9 @@
 </head>
 <body>
 <div id="loader" role="status" aria-label="Loading Thermal Grain Studio"><h1>Thermal Grain Studio</h1><div class="bar"></div></div>
-<div id="app">
-  <div id="stage">
-    <div id="wrap"><canvas id="gl"></canvas></div>
-    <div id="presets"></div>
+<header id="top">
+  <b>✦ Thermal Grain Studio</b>
+  <span id="status"></span>
     <div id="bar">
       <button id="randomize">Randomize</button>
       <button id="pause">Pause</button>
@@ -50,10 +75,14 @@
       <button id="mp4" class="primary">Download MP4</button>
       <button id="gif" class="primary">Download GIF</button>
     </div>
-    <div id="status"></div>
-  </div>
-  <div id="panel"></div>
+</header>
+<div id="app">
+  <aside id="left"><h3>Looks</h3><div id="presets"></div><h3>Templates</h3><div id="templates"></div></aside>
+  <main id="stage"></main>
+  <aside id="panel"></aside>
 </div>
+<div id="dock"><label>UI <input type="checkbox" id="ui" checked></label></div>
+<canvas id="gl" hidden></canvas>
 
 <script type="module">
 // ---------------------------------------------------------------------------
@@ -204,7 +233,7 @@ float field(vec2 p){
 
 void main(){
   vec2 uv = gl_FragCoord.xy / uRes;
-  vec2 p = (gl_FragCoord.xy - 0.5*uRes) / uRes.y * 2.0;
+  vec2 p = (gl_FragCoord.xy - 0.5*uRes) / min(uRes.x, uRes.y) * 2.0; // min() keeps shapes in frame on portrait mockups
   L = vec2(cos(uPhase), sin(uPhase)) * uMotion + uFlow;
 
   p -= uOffset;
@@ -439,16 +468,38 @@ function render(w, h, phase, frame, fade = 1) {
 let paused = false, busy = false, frameCount = 0, simT = 0, last = performance.now();
 const phaseNow = () => simT / params.duration * Math.PI * 2;
 const moving = () => params.speed > 0 && !paused;
-function previewSize() {
-  const r = document.getElementById('wrap').getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = Math.max(320, Math.round(r.width * dpr));
-  return [w, Math.round(w * 9/16)];
+// Mockup templates: every <canvas class="slot"> in a template is the same size, so one GL render feeds them all
+const TEMPLATES = {
+  'Poster pair': `
+    <div class="m poster"><div class="txt"><h2 contenteditable>Agents and<br>their heat</h2><p contenteditable>yourname.com</p></div><canvas class="slot"></canvas></div>
+    <div class="m poster dark"><div class="txt"><h2 contenteditable>Trace every<br>signal</h2><p contenteditable>yourname.com</p></div><canvas class="slot"></canvas></div>`,
+  'Poster': `<div class="m poster bleed"><canvas class="slot"></canvas><div class="txt"><h2 contenteditable>Thermal<br>Grain</h2><p contenteditable>Vol. 01 — 2026</p></div></div>`,
+  'Story 9:16': `<div class="m story bleed"><canvas class="slot"></canvas><div class="txt"><p contenteditable>Your 2026 in review</p><h2 contenteditable>You ran<br>hot all year</h2></div></div>`,
+  'Square post': `<div class="m square bleed"><canvas class="slot"></canvas><div class="txt"><h2 contenteditable>Top genre:<br>Heat</h2><p contenteditable>@yourhandle</p></div></div>`,
+  'Full frame': `<div class="m full"><canvas class="slot"></canvas></div>`,
+};
+const stageEl = document.getElementById('stage');
+let slots = [];
+function setTemplate(name) {
+  stageEl.innerHTML = TEMPLATES[name];
+  slots = [...stageEl.querySelectorAll('canvas.slot')].map(c => ({ c, ctx: c.getContext('2d') }));
+  document.querySelectorAll('#templates button').forEach(b => b.classList.toggle('on', b.textContent === name));
 }
+document.getElementById('templates').append(...Object.keys(TEMPLATES).map(name => {
+  const b = document.createElement('button'); b.textContent = name; b.onclick = () => setTemplate(name); return b;
+}));
+setTemplate('Poster pair');
+document.getElementById('ui').onchange = e => document.body.classList.toggle('clean', !e.target.checked);
+
 function loop(now) {
   const dt = Math.min(0.1, (now - last)/1000); last = now;
   if (moving()) { simT += dt * params.speed; frameCount++; }
-  if (!busy) { const [w, h] = previewSize(); render(w, h, phaseNow(), frameCount); }
+  if (!busy && slots.length) {
+    const r = slots[0].c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(2, Math.round(r.width * dpr)), h = Math.max(2, Math.round(r.height * dpr));
+    render(w, h, phaseNow(), frameCount);
+    for (const s of slots) { if (s.c.width !== w || s.c.height !== h) { s.c.width = w; s.c.height = h; } s.ctx.drawImage(canvas, 0, 0); }
+  }
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
@@ -475,7 +526,7 @@ function makeThumbs() {
     applyPreset(name);
     render(320, 180, 0.0, 0);
     const b = document.createElement('button');
-    b.dataset.name = name;
+    b.dataset.name = name; b.title = name;
     b.innerHTML = `<img src="${canvas.toDataURL('image/jpeg', 0.85)}"><span>${name}</span>`;
     b.onclick = () => applyPreset(name);
     presetsEl.appendChild(b);
