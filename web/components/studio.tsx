@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { DownloadIcon, PauseIcon, PlayIcon, PlusIcon, ShuffleIcon, SparkleIcon, XIcon } from "lucide-react"
+import { DownloadIcon, EraserIcon, PauseIcon, PenLineIcon, PlayIcon, PlusIcon, ShuffleIcon, SparkleIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { createEngine, MODES, MOTIONS } from "@/lib/engine"
@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Separator } from "@/components/ui/separator"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
+import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
@@ -26,6 +27,8 @@ type Params = Record<string, any> // eslint-disable-line @typescript-eslint/no-e
 // [key, label, min, max, step]
 type Ctl = [string, string, number, number, number]
 const CONTROLS: [string, Ctl[]][] = [
+  ["Pen", [["brushSize", "Brush size", 0.01, 0.3, 0.005], ["brushHeat", "Brush heat", 0.02, 1, 0.01],
+    ["cooling", "Cool down (per s)", 0, 1, 0.01], ["drawAmt", "Drawing strength", 0, 2, 0.01]]],
   ["Shape", [["count", "Count", 1, 18, 1], ["spacing", "Spacing", 0.01, 0.6, 0.005], ["size", "Size", 0.2, 2, 0.01], ["bend", "Bend", -1.5, 1.5, 0.01],
     ["soft", "Softness / blur", 0.3, 3, 0.01], ["stretch", "Stretch (vortex)", 0.2, 2, 0.01], ["breakup", "Organic breakup", 0, 1, 0.01]]],
   ["Transform", [["offsetX", "Offset X", -1.5, 1.5, 0.01], ["offsetY", "Offset Y", -1, 1, 0.01], ["rotation", "Rotation", -3.14, 3.14, 0.01], ["scale", "Scale", 0.3, 3, 0.01]]],
@@ -40,7 +43,7 @@ const CONTROLS: [string, Ctl[]][] = [
 ]
 const RAMP_KEYS = new Set(["hardness", "blend"])
 const RESOLUTIONS = ["1280x720", "1920x1080", "3840x2160"]
-const TEMPLATES = ["Poster pair", "Poster", "Story 9:16", "Square post", "Full frame"] as const
+const TEMPLATES = ["16:9 canvas", "Poster pair", "Poster", "Story 9:16", "Square post"] as const
 type Template = (typeof TEMPLATES)[number]
 
 const stamp = () => new Date().toISOString().slice(0, 10)
@@ -71,7 +74,7 @@ function Mockup({ name }: { name: Template }) {
       return <div className="m story bleed"><canvas className="slot" /><div className="txt"><Edit as="p">Your 2026 in review</Edit><Edit as="h2">You ran<br />hot all year</Edit></div></div>
     case "Square post":
       return <div className="m square bleed"><canvas className="slot" /><div className="txt"><Edit as="h2">Top genre:<br />Heat</Edit><Edit as="p">@yourhandle</Edit></div></div>
-    case "Full frame":
+    case "16:9 canvas":
       return <div className="m full"><canvas className="slot" /></div>
   }
 }
@@ -114,8 +117,8 @@ export function Studio() {
   const [, bump] = React.useReducer((x: number) => x + 1, 0)
   const [thumbs, setThumbs] = React.useState<{ name: string; url: string }[]>([])
   const [look, setLook] = React.useState("Ember Arcs")
-  const [tpl, setTpl] = React.useState<Template>("Poster pair")
-  const [ui, setUi] = React.useState(true)
+  const [tpl, setTpl] = React.useState<Template>("16:9 canvas")
+  const [penOn, setPenOn] = React.useState(false)
   const [paused, setPaused] = React.useState(false)
   const [res, setRes] = React.useState("1920x1080")
   const [busy, setBusy] = React.useState(false)
@@ -140,6 +143,24 @@ export function Studio() {
     bump()
   }
   const setStops = (next: { pos: number; color: string }[]) => { eng!.setStops(next); bump() }
+
+  // Pen: strokes on any mockup slot map to the shared heat layer by the slot's own 0..1 coordinates
+  const penAt = (e: React.PointerEvent) => {
+    const slot = (e.target as Element).closest?.("canvas.slot")
+    if (!slot) return
+    const r = slot.getBoundingClientRect()
+    eng?.strokeTo((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height)
+  }
+  const pen = penOn && eng ? {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (!(e.target as Element).closest?.("canvas.slot")) return
+      ;(e.target as Element).setPointerCapture(e.pointerId)
+      penAt(e)
+    },
+    onPointerMove: (e: React.PointerEvent) => { if (e.buttons & 1) penAt(e) },
+    onPointerUp: () => eng.penUp(),
+    onPointerCancel: () => eng.penUp(),
+  } : {}
 
   async function runExport(kind: "PNG" | "MP4" | "GIF") {
     if (!eng || busy) return
@@ -168,6 +189,13 @@ export function Studio() {
           <SparkleIcon data-icon="inline-start" />
           Thermal Grain Studio
         </div>
+        <Toggle variant="outline" size="sm" pressed={penOn} onPressedChange={setPenOn} aria-label="Pen tool: draw heat">
+          <PenLineIcon data-icon="inline-start" />Pen
+        </Toggle>
+        <Button variant="outline" size="sm" onClick={() => { eng?.clearDrawing() }}>
+          <EraserIcon data-icon="inline-start" />Clear drawing
+        </Button>
+        <Separator orientation="vertical" className="h-5" />
         <Button variant="outline" size="sm" onClick={() => { eng?.randomize(); bump() }}>
           <ShuffleIcon data-icon="inline-start" />Randomize
         </Button>
@@ -208,7 +236,6 @@ export function Studio() {
       </header>
 
       <div className="flex min-h-0 flex-1 gap-3 p-3 max-md:flex-col max-md:overflow-y-auto">
-        {ui && (
           <aside className="flex w-64 shrink-0 flex-col rounded-xl border bg-background max-md:h-80 max-md:w-auto">
             <ScrollArea className="min-h-0 flex-1">
               <div className="flex flex-col gap-3 p-4">
@@ -216,7 +243,11 @@ export function Studio() {
                 <ToggleGroup
                   type="single"
                   value={look}
-                  onValueChange={(v) => { if (!v || !eng) return; eng.applyPreset(v); setLook(v); bump() }}
+                  onValueChange={(v) => {
+                    if (!v || !eng) return
+                    eng.applyPreset(v); setLook(v); bump()
+                    if (eng.params.mode === "Drawing only") setPenOn(true)
+                  }}
                   className="flex-wrap"
                 >
                   {thumbs.map((t) => (
@@ -239,20 +270,22 @@ export function Studio() {
               </div>
             </ScrollArea>
           </aside>
-        )}
 
-        <main ref={stageRef} className="@container relative flex min-w-0 flex-1 items-center justify-center gap-7 overflow-hidden rounded-xl border-[6px] border-foreground bg-muted p-8 max-md:min-h-[70vh]">
+        <main
+          ref={stageRef}
+          {...pen}
+          className={cn(
+            "@container relative flex min-w-0 flex-1 items-center justify-center gap-7 overflow-hidden rounded-xl border-[6px] border-foreground bg-muted p-8 max-md:min-h-[70vh]",
+            penOn && "[&_canvas.slot]:cursor-crosshair [&_canvas.slot]:touch-none"
+          )}
+        >
           {failed ? <p className="text-sm text-muted-foreground">WebGL2 is not available in this browser.</p> : <Mockup name={tpl} />}
-          <Field orientation="horizontal" className="absolute bottom-4 left-1/2 w-auto -translate-x-1/2 rounded-lg border bg-background px-3 py-1.5 shadow-sm">
-            <FieldLabel htmlFor="ui-toggle">UI</FieldLabel>
-            <Switch id="ui-toggle" checked={ui} onCheckedChange={setUi} />
-          </Field>
         </main>
 
-        {ui && eng && (
+        {eng && (
           <aside className="flex w-80 shrink-0 flex-col rounded-xl border bg-background max-md:h-96 max-md:w-auto">
             <ScrollArea className="min-h-0 flex-1">
-              <Accordion type="multiple" defaultValue={["Shape"]} className="px-4">
+              <Accordion type="multiple" defaultValue={["Pen", "Shape"]} className="px-4">
                 <AccordionItem value="Shape-mode">
                   <AccordionTrigger>Mode & colours</AccordionTrigger>
                   <AccordionContent>
@@ -272,10 +305,10 @@ export function Studio() {
                       {eng.stops.map((s, i) => (
                         <Field key={i} orientation="horizontal">
                           <input type="color" aria-label={`Stop ${i + 1} colour`} value={s.color}
-                            onChange={(e) => { s.color = e.target.value; eng.buildRamp(); bump() }}
+                            onChange={(e) => setStops(eng.stops.map((x, j) => j === i ? { ...x, color: e.target.value } : x))}
                             className="size-8 shrink-0 cursor-pointer rounded-md border bg-transparent p-0.5" />
                           <Slider aria-label={`Stop ${i + 1} position`} min={0} max={1} step={0.005} value={[s.pos]}
-                            onValueChange={([v]) => { s.pos = v; eng.buildRamp(); bump() }} />
+                            onValueChange={([v]) => setStops(eng.stops.map((x, j) => j === i ? { ...x, pos: v } : x))} />
                           <Button variant="ghost" size="icon-sm" aria-label={`Remove stop ${i + 1}`} disabled={eng.stops.length <= 2}
                             onClick={() => setStops(eng.stops.filter((_, j) => j !== i))}>
                             <XIcon />

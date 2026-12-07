@@ -17,7 +17,8 @@ export const MOTIONS = {
 
 const UNIFORMS = ["uRes", "uFlow", "uPhase", "uFrame", "uFade", "uMode", "uOffset", "uRot", "uRotWobble", "uScale", "uStretch", "uWarp", "uWarpScale", "uMotion", "uSeed",
   "uCount", "uSpacing", "uSize", "uBend", "uSoft", "uBreakup", "uSmear", "uSmearAngle", "uThresh", "uHeatNoise", "uGain", "uGamma", "uHalo",
-  "uGrain", "uGrainSize", "uVignette", "uBlurGrain", "uBg", "uRamp"]
+  "uGrain", "uGrainSize", "uVignette", "uBlurGrain", "uBg", "uRamp", "uDraw", "uDrawAmt"]
+const DRAW_W = 640, DRAW_H = 360 // pen heat layer resolution
 const hex = (h) => { const n = parseInt(h.replace("#", ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255] }
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
@@ -52,6 +53,62 @@ export function createEngine(canvas) {
 
   const params = { ...BASE }
   let stops = []
+
+  // Pen heat layer: a 2D canvas of white-on-black heat, uploaded as a texture when it changes
+  const draw = Object.assign(document.createElement("canvas"), { width: DRAW_W, height: DRAW_H })
+  const dctx = draw.getContext("2d", { willReadFrequently: true })
+  dctx.fillStyle = "#000"; dctx.fillRect(0, 0, DRAW_W, DRAW_H)
+  const drawTex = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, drawTex)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  let drawDirty = true, pen = null, coolPending = 0
+  function uploadDraw() {
+    gl.bindTexture(gl.TEXTURE_2D, drawTex)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true) // canvas row 0 is the top; GL v = 0 is the bottom
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, draw)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    drawDirty = false
+  }
+  function dab(x, y) {
+    const r = params.brushSize * DRAW_H
+    const g = dctx.createRadialGradient(x, y, 0, x, y, r)
+    g.addColorStop(0, `rgba(255,255,255,${params.brushHeat})`)
+    g.addColorStop(1, "rgba(255,255,255,0)")
+    dctx.globalCompositeOperation = "lighter"
+    dctx.fillStyle = g
+    dctx.fillRect(x - r, y - r, r * 2, r * 2)
+    dctx.globalCompositeOperation = "source-over"
+    drawDirty = true
+  }
+  // u, v in 0..1 of the slot. ponytail: ignores offset/rotation/scale, so strokes land under the cursor only at the default transform
+  function strokeTo(u, v) {
+    const x = u * DRAW_W, y = v * DRAW_H
+    if (!pen) { dab(x, y); pen = { x, y }; return }
+    const step = Math.max(1, params.brushSize * DRAW_H * 0.3)
+    const n = Math.ceil(Math.hypot(x - pen.x, y - pen.y) / step)
+    for (let i = 1; i <= n; i++) dab(pen.x + (x - pen.x) * i / n, pen.y + (y - pen.y) * i / n)
+    pen = { x, y }
+  }
+  // Cooling subtracts whole 8-bit steps, so faded strokes reach true black instead of leaving ghosts
+  function cool(dt) {
+    coolPending += params.cooling * dt * 255
+    if (coolPending < 2) return
+    const k = Math.floor(coolPending); coolPending -= k
+    const img = dctx.getImageData(0, 0, DRAW_W, DRAW_H), d = img.data
+    for (let i = 0; i < d.length; i += 4) { const v = Math.max(0, d[i] - k); d[i] = d[i + 1] = d[i + 2] = v }
+    dctx.putImageData(img, 0, 0)
+    drawDirty = true
+  }
+  const clearDrawing = () => { dctx.fillStyle = "#000"; dctx.fillRect(0, 0, DRAW_W, DRAW_H); drawDirty = true }
+  // a figure-eight, drawn only for the Hand Drawn thumbnail
+  function sampleDrawing() {
+    params.brushSize = 0.07; params.brushHeat = 0.2
+    for (let t = 0; t <= 1.0001; t += 0.01) { const a = t * Math.PI * 2; strokeTo(0.5 + 0.25 * Math.sin(a), 0.5 + 0.22 * Math.sin(2 * a)) }
+    pen = null
+  }
 
   function buildRamp() {
     const s = [...stops].sort((a, b) => a.pos - b.pos)
@@ -103,6 +160,10 @@ export function createEngine(canvas) {
       uVignette: "vignette", uBlurGrain: "blurGrain" }
     for (const u in f1) gl.uniform1f(U[u], P[f1[u]])
     gl.uniform3fv(U.uBg, hex(P.bg).map((v) => v / 255))
+    if (drawDirty) uploadDraw()
+    gl.uniform1f(U.uDrawAmt, P.drawAmt)
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, drawTex)
+    gl.uniform1i(U.uDraw, 1)
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rampTex)
     gl.uniform1i(U.uRamp, 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -114,6 +175,7 @@ export function createEngine(canvas) {
   function loop(now) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now
     if (params.speed > 0 && !paused) { simT += dt * params.speed; frameCount++ }
+    if (!busy && params.cooling > 0 && !pen) cool(dt)
     if (!busy && slots.length) {
       const r = slots[0].c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2)
       const w = Math.max(2, Math.round(r.width * dpr)), h = Math.max(2, Math.round(r.height * dpr))
@@ -149,7 +211,20 @@ export function createEngine(canvas) {
     buildRamp,
     applyPreset,
     /** Renders each preset once and returns [{ name, url }] thumbnails. Leaves the last preset applied. */
-    thumbs: () => Object.keys(PRESETS).map((name) => { applyPreset(name); render(160, 160, 0, 0); return { name, url: canvas.toDataURL("image/jpeg", 0.85) } }),
+    // the sample drawing appears only in the Hand Drawn thumbnail; the canvas starts empty
+    thumbs() {
+      const out = Object.keys(PRESETS).map((name) => {
+        applyPreset(name)
+        if (params.mode === "Drawing only") sampleDrawing()
+        render(160, 160, 0, 0)
+        clearDrawing()
+        return { name, url: canvas.toDataURL("image/jpeg", 0.85) }
+      })
+      return out
+    },
+    strokeTo,
+    penUp() { pen = null },
+    clearDrawing,
     setSlots(canvases) { slots = canvases.map((c) => ({ c, ctx: c.getContext("2d") })) },
     setPaused(p) { paused = p },
     restart() { simT = 0 },

@@ -16,7 +16,8 @@ uniform float uSmear, uSmearAngle;
 uniform float uThresh, uGain, uGamma, uHalo, uHeatNoise;
 uniform float uGrain, uGrainSize, uVignette, uBlurGrain;
 uniform vec3 uBg;
-uniform sampler2D uRamp;
+uniform sampler2D uRamp, uDraw;
+uniform float uDrawAmt;
 
 float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
 float h1(float n){ return fract(sin(n*91.345+uSeed*13.1)*43758.5453); }
@@ -116,12 +117,78 @@ float fFluid(vec2 p){
   return smoothstep(0.2, 0.8, v + uBend*0.2*(p.y));
 }
 
-float field(vec2 p){
+// --- 5: concentric rings ---
+float fRings(vec2 p){
+  vec2 q = p; q.x /= max(uStretch, .05);
+  float r = length(q);
+  float s = fract(r*uSpacing*8. - uBend + 0.15*fbm(p*2. + L));
+  float ring = exp(-pow((s-.5)/(0.18*uSoft), 2.));
+  return ring * exp(-pow(r/uSize, 2.2)) * mix(1.0, 0.6 + 0.8*fbm(p*3. + L), uBreakup);
+}
+
+// --- 6: metaball blobs ---
+float fBlobs(vec2 p){
+  float v = 0.;
+  for(int i=0;i<18;i++){
+    float fi = float(i);
+    if(fi >= uCount) break;
+    vec2 c = vec2(sin(fi*2.4 + L.x*1.3 + uBend*fi), cos(fi*1.7 + L.y*1.1)) * uSize * vec2(0.9, 0.55);
+    float r = uSpacing*(0.6 + 0.7*h1(fi));
+    v += r*r / (dot(p-c, p-c) + 1e-3);
+  }
+  return (1.0 - exp(-v*0.35/uSoft)) * mix(1.0, 0.7 + 0.6*fbm(p*3. + L), uBreakup);
+}
+
+// --- 7: stacked sine waves ---
+float fWaves(vec2 p){
+  float v = 0.;
+  for(int i=0;i<18;i++){
+    float fi = float(i);
+    if(fi >= uCount) break;
+    float y0 = (fi - (uCount-1.)*0.5) * uSpacing;
+    float dy = p.y - y0 - uBend*0.3*sin(p.x*3./uSize + fi*0.7 + L.x*2.);
+    float th = 0.035*uSoft*(1.0 + 0.5*sin(p.x*2. + fi));
+    float env = exp(-pow(abs(p.x)/(1.3*uSize), 3.));
+    v = screenAdd(v, exp(-dy*dy/(th*th)) * env * (0.55 + 0.45*h1(fi)));
+  }
+  return v * mix(1.0, 0.6 + 0.8*fbm(p*3. + L), uBreakup);
+}
+
+// --- 8: petals / flower ---
+float fPetals(vec2 p){
+  vec2 q = p; q.x /= max(uStretch, .05);
+  float r = length(q), a = atan(q.y, q.x);
+  float k = abs(cos(a*uCount*0.5 + L.x*0.3));
+  float rr = uSize*(0.35 + 0.65*pow(k, 1. + uBend*3.));
+  return smoothstep(rr*(1. + 0.3*uSoft), rr*0.15, r) * (0.55 + 0.45*k) * mix(1.0, 0.6 + 0.8*fbm(p*3. + L), uBreakup);
+}
+
+// --- 9: starburst rays ---
+float fBurst(vec2 p){
+  float r = length(p), a = atan(p.y, p.x);
+  float ray = pow(abs(cos(a*uCount*0.5 + 0.4*fbm(vec2(a*2., r) + L))), 6./uSoft);
+  float v = ray*exp(-r/(uSize*0.6)) + exp(-pow(r/(uSize*(0.2 + uSpacing*0.5)), 2.));
+  return clamp(v, 0., 1.) * mix(1.0, 0.6 + 0.8*fbm(p*3. + L), uBreakup);
+}
+
+float shape(vec2 p){
   if(uMode==0) return fArcs(p);
   if(uMode==1) return fSpiral(p);
   if(uMode==2) return fBeads(p);
   if(uMode==3) return fRibbon(p);
-  return fFluid(p);
+  if(uMode==4) return fFluid(p);
+  if(uMode==5) return fRings(p);
+  if(uMode==6) return fBlobs(p);
+  if(uMode==7) return fWaves(p);
+  if(uMode==8) return fPetals(p);
+  if(uMode==9) return fBurst(p);
+  return 0.; // 10: drawing only
+}
+
+// pen layer: sampled in the warped space so drawings pick up turbulence and smear
+float field(vec2 p){
+  vec2 uv = p * min(uRes.x, uRes.y) / uRes * 0.5 + 0.5;
+  return screenAdd(shape(p), texture(uDraw, uv).r * uDrawAmt);
 }
 
 void main(){
@@ -178,7 +245,11 @@ void main(){
 // ---------------------------------------------------------------------------
 // Presets (tuned to the reference tiles)
 // ---------------------------------------------------------------------------
-const MODES = { 'Crescents': 0, 'Vortex': 1, 'Bead trail': 2, 'Ribbon': 3, 'Liquid': 4 };
+const MODES = { 'Crescents': 0, 'Vortex': 1, 'Bead trail': 2, 'Ribbon': 3, 'Liquid': 4, 'Rings': 5, 'Blobs': 6, 'Waves': 7, 'Petals': 8, 'Starburst': 9, 'Drawing only': 10 };
+
+// Classic thermal palettes for the newer presets
+const IRON = [[0.00,'#120c1e'],[0.14,'#3a1061'],[0.30,'#8a1f6e'],[0.46,'#d8433b'],[0.62,'#f5872b'],[0.78,'#ffc53d'],[0.90,'#fff07a'],[1.00,'#fffbe6']];
+const ARCTIC = [[0.00,'#0b1020'],[0.16,'#13306b'],[0.34,'#1f6fd1'],[0.52,'#2fd0e0'],[0.68,'#a8f3e8'],[0.82,'#f0fff9'],[0.92,'#ffd27a'],[1.00,'#ff8a5c']];
 
 const BASE = {
   mode: 'Crescents', count: 7, spacing: 0.13, size: 0.75, bend: 0.35, soft: 1, stretch: 1, breakup: 0.3,
@@ -190,6 +261,7 @@ const BASE = {
   bg: '#1e1e1e',
   blend: 0.45, heatNoise: 0.35, speed: 0.25, motionPreset: 'None', motionAmt: 1, flow: 0, flowAngle: 0,
   duration: 6, fps: 30, fade: true, fadeDur: 0.8, gifWidth: 640,
+  drawAmt: 1, brushSize: 0.08, brushHeat: 0.15, cooling: 0,
 };
 
 const PRESETS = {
@@ -221,6 +293,35 @@ const PRESETS = {
     mode: 'Liquid', spacing: 0.3, size: 1.0, bend: 0.4, soft: 1, breakup: 0,
     warp: 0.2, warpScale: 0.8, motion: 0.5, smear: 0, thresh: 0.0, gain: 1.05, gamma: 1.0, halo: 0.02, hardness: 0.15,
     stops: [[0.00,'#1a1626'],[0.14,'#2c2470'],[0.28,'#5f3a34'],[0.40,'#e0736a'],[0.50,'#4f8a2b'],[0.60,'#38d07d'],[0.70,'#5fb0ff'],[0.82,'#a7ecff'],[0.92,'#d4ccff'],[1.00,'#fff1c9']],
+  },
+  'Heat Rings': {
+    mode: 'Rings', spacing: 0.32, size: 0.9, bend: 0, soft: 1.1, stretch: 1.25, breakup: 0.25,
+    warp: 0.18, warpScale: 1.4, motion: 0.35, thresh: 0.03, gain: 1.1, gamma: 0.9, halo: 0.2, hardness: 0.35,
+    stops: IRON,
+  },
+  'Lava Blobs': {
+    mode: 'Blobs', count: 7, spacing: 0.3, size: 0.95, bend: 0.6, soft: 1.4, breakup: 0.2,
+    warp: 0.12, warpScale: 1.6, motion: 0.6, thresh: 0.05, gain: 1.15, gamma: 0.9, halo: 0.15, hardness: 0.4,
+    stops: IRON,
+  },
+  'Signal Waves': {
+    mode: 'Waves', count: 9, spacing: 0.11, size: 0.9, bend: 0.8, soft: 1.2, breakup: 0.25,
+    rotation: -0.25, warp: 0.14, warpScale: 1.6, motion: 0.3, smear: 0.1, thresh: 0.03, gain: 1.1, gamma: 0.95, halo: 0.2, hardness: 0.35,
+    stops: ARCTIC,
+  },
+  'Solar Petals': {
+    mode: 'Petals', count: 6, spacing: 0.2, size: 0.8, bend: 0.4, soft: 1.2, stretch: 1, breakup: 0.3,
+    warp: 0.15, warpScale: 1.5, motion: 0.3, thresh: 0.02, gain: 1.1, gamma: 0.9, halo: 0.2, hardness: 0.35,
+    stops: [[0.00,'#1e1e1e'],[0.12,'#4a1f2a'],[0.28,'#e2556c'],[0.44,'#ff9a5a'],[0.58,'#ffd86b'],[0.72,'#9cf08a'],[0.86,'#7ad7ff'],[1.00,'#e6f4ff']],
+  },
+  'Flare Burst': {
+    mode: 'Starburst', count: 14, spacing: 0.3, size: 0.85, soft: 1.2, breakup: 0.2,
+    warp: 0.1, warpScale: 1.6, motion: 0.3, thresh: 0.04, gain: 1.05, gamma: 1, halo: 0.25, hardness: 0.3,
+    stops: ARCTIC,
+  },
+  'Hand Drawn': {
+    mode: 'Drawing only', warp: 0.12, warpScale: 1.8, motion: 0.35, smear: 0.08, thresh: 0.02, gain: 1.2, gamma: 0.9, halo: 0.18, hardness: 0.35,
+    stops: [[0.00,'#1e1e1e'],[0.10,'#5a2c2a'],[0.24,'#e2776c'],[0.36,'#ff8a73'],[0.46,'#32d97c'],[0.58,'#4fb4ff'],[0.74,'#a6ecff'],[0.88,'#aaa6ff'],[1.00,'#bdb8ff']],
   },
 };
 

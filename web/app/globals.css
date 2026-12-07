@@ -143,3 +143,4 @@
 .m.full { width: min(100%, 1100px); aspect-ratio: 16 / 9; }
 .m.bleed .slot { position: absolute; inset: 0; height: 100%; }
 .m.bleed .txt { position: relative; height: 100%; color: #fff; text-shadow: 0 1px 14px rgb(0 0 0 / .35); }
+.m .txt { pointer-events: none; } .m .txt > * { pointer-events: auto; }
