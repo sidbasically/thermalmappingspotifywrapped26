@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thermal Grain Studio</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
+  #app { display: flex; height: 100%; }
+  #stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; gap: 14px; min-width: 0; }
+  #wrap { width: 100%; max-width: 1280px; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #1e1e1e; }
+  canvas#gl { width: 100%; height: 100%; display: block; }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+  #bar button, #bar select { background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 8px; padding: 7px 12px; font: inherit; cursor: pointer; }
+  #bar button:hover { background: #2c2c2c; }
+  #bar button.primary { background: #e9e6ff; color: #111; border-color: #e9e6ff; }
+  #status { min-height: 18px; color: #9a9a9a; font-size: 12px; }
+  #presets { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #presets button { width: 120px; height: 68px; border-radius: 8px; border: 2px solid transparent; padding: 0; overflow: hidden; cursor: pointer; background: #1e1e1e; position: relative; }
+  #presets button.on { border-color: #e9e6ff; }
+  #presets button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #presets button span { position: absolute; left: 6px; bottom: 4px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
+  #panel { width: 320px; height: 100%; overflow-y: auto; background: #181818; border-left: 1px solid #262626; }
+  .lil-gui.root { --width: 320px; width: 100% !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div id="wrap"><canvas id="gl"></canvas></div>
+    <div id="presets"></div>
+    <div id="bar">
+      <button id="randomize">Randomize</button>
+      <button id="pause">Pause</button>
+      <select id="motion" title="Motion preset"></select>
+      <select id="res">
+        <option value="1280x720">1280 × 720</option>
+        <option value="1920x1080" selected>1920 × 1080</option>
+        <option value="3840x2160">3840 × 2160 (PNG/MP4)</option>
+      </select>
+      <button id="png" class="primary">Download PNG</button>
+      <button id="mp4" class="primary">Download MP4</button>
+      <button id="gif" class="primary">Download GIF</button>
+    </div>
+    <div id="status"></div>
+  </div>
+  <div id="panel"></div>
+</div>
+
+<script type="module">
+// ---------------------------------------------------------------------------
+// Shader
+// ---------------------------------------------------------------------------
+const VERT = `#version 300 es
+in vec2 a; void main(){ gl_Position = vec4(a,0.,1.); }`;
+
+const FRAG = `#version 300 es
+precision highp float;
+out vec4 outColor;
+uniform vec2 uRes;
+uniform float uPhase, uFrame, uFade;
+uniform int uMode;
+uniform vec2 uOffset, uFlow;
+uniform float uRot, uRotWobble, uScale, uStretch;
+uniform float uWarp, uWarpScale, uMotion, uSeed;
+uniform float uCount, uSpacing, uSize, uBend, uSoft, uBreakup;
+uniform float uSmear, uSmearAngle;
+uniform float uThresh, uGain, uGamma, uHalo, uHeatNoise;
+uniform float uGrain, uGrainSize, uVignette, uBlurGrain;
+uniform vec3 uBg;
+uniform sampler2D uRamp;
+
+float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+float h1(float n){ return fract(sin(n*91.345+uSeed*13.1)*43758.5453); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),u.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x), u.y); }
+float fbm(vec2 p){ float v=0., a=.5; for(int i=0;i<5;i++){ v+=a*noise(p); p=p*2.03+vec2(1.7,9.2); a*=.5; } return v; }
+float fbm3(vec2 p){ float v=0., a=.55; for(int i=0;i<3;i++){ v+=a*noise(p); p=p*1.9+vec2(1.7,9.2); a*=.45; } return v/0.85; }
+mat2 rot(float a){ float c=cos(a), s=sin(a); return mat2(c,-s,s,c); }
+float screenAdd(float a, float b){ return 1.-(1.-a)*(1.-clamp(b,0.,1.)); }
+
+vec2 L; // looping offset through noise space
+
+// --- 0: stacked crescents (tile 1) ---
+float fArcs(vec2 p){
+  float v = 0.;
+  for(int i=0;i<14;i++){
+    float fi = float(i);
+    if(fi >= uCount) break;
+    float t = fi / max(uCount-1., 1.);
+    float w  = uSize * mix(1.0, 0.16, t);
+    float cy = -0.55*uSize + fi*uSpacing*mix(1.0, 0.75, t);
+    float th = 0.042*uSoft*mix(1.0, 0.6, t);
+    float x = p.x / w;
+    float y = p.y - cy - uBend*w*x*x;
+    float lens = th*(1.0 - 0.6*x*x) + 0.004;
+    float g = exp(-y*y/max(lens*lens, 1e-4)) * exp(-pow(abs(x), 2.2));
+    g *= mix(1.0, 0.6 + 0.8*fbm(p*vec2(2.5,6.) + L + fi), uBreakup);
+    v = max(v, g*mix(1.0, 0.5, t));
+  }
+  return v;
+}
+
+// --- 1: vortex / spiral (tile 2) ---
+float fSpiral(vec2 p){
+  vec2 q = p; q.x /= max(uStretch, .05);
+  float r = length(q), a = atan(q.y, q.x);
+  float s = fract(log(r + 1e-3)*uSpacing*6. - a/6.2831853 + uBend);
+  float arm = exp(-pow((s-.5)/(0.2*uSoft), 2.));
+  float env = exp(-pow(r/uSize, 2.2));
+  float rim = exp(-pow((r - uSize*0.82)/(0.09*uSoft*uSize + 1e-3), 2.)) * smoothstep(-0.3, 1.0, sin(a + 0.6));
+  float v = arm*env*0.72*smoothstep(0.04, 0.4, r/uSize);
+  v = screenAdd(v, rim*0.95);
+  v *= mix(1.0, 0.6 + 0.8*fbm(p*2.5 + L), uBreakup);
+  return v;
+}
+
+// --- 2: bead trail (tile 3) ---
+vec2 curve(float t){ return vec2(mix(-1.05, 1.05, t)*uSize*1.35, uBend*0.55*sin(t*3.6 + 0.4) + (t-.5)*0.2); }
+float fBeads(vec2 p){
+  float v = 0.;
+  for(int i=0;i<36;i++){
+    float fi = float(i);
+    if(fi >= uCount*2.) break;
+    float row = mod(fi, 2.);
+    float k = floor(fi/2.);
+    float t = (k + 0.5*row) / max(uCount-1., 1.);
+    if(t > 1.) continue;
+    vec2 c = curve(t);
+    vec2 tg = normalize(curve(t+0.01) - curve(t-0.01));
+    vec2 nm = vec2(-tg.y, tg.x);
+    c += nm * row * uSpacing;
+    vec2 d = p - c;
+    float sz = mix(1.0, 0.55, row) * (0.65 + 0.7*h1(fi));
+    float len = 0.075*uSize*sz*(1.0 + 0.35*uSoft);
+    float wid = 0.035*uSize*sz*(1.0 + 0.35*uSoft);
+    float e = length(vec2(dot(d,tg)/len, dot(d,nm)/wid));
+    float g = exp(-e*e*0.9/uSoft);
+    float amp = mix(1.0, 0.6, row) * (0.6 + 0.4*h1(fi+7.));
+    v = screenAdd(v, g*amp);
+  }
+  v *= mix(1.0, 0.6 + 0.8*fbm(p*4. + L), uBreakup);
+  return v;
+}
+
+// --- 3: ribbon with inner beads (tile 4) ---
+float fRibbon(vec2 p){
+  float k = 1.7/uSize;
+  float y0 = uBend*0.45*sin(p.x*k + 0.5);
+  float dy = uBend*0.45*k*cos(p.x*k + 0.5);
+  float d = (p.y - y0)/sqrt(1. + dy*dy);
+  float th = 0.2*uSize*(0.75 + 0.25*sin(p.x*3.1 + 1.))*uSoft;
+  float env = exp(-pow(abs(p.x)/(1.15*uSize), 3.));
+  float body = exp(-pow(d/th, 2.)) * env * (0.5 + 0.8*fbm(p*3.5 + L));
+  float cell = fract(p.x*uCount*0.5/uSize + 0.25*sin(p.y*3.)) - .5;
+  float beads = exp(-(pow(cell/(0.2*uSpacing*6.), 2.) + pow(d/(th*0.55), 2.))*1.4) * env * (0.75+0.5*fbm(p*2.+L*1.3+9.));
+  float v = body*0.55;
+  v = screenAdd(v, beads*0.95);
+  return v * mix(1.0, 0.7 + 0.6*fbm(p*3. + L + 3.), uBreakup);
+}
+
+// --- 4: liquid field (close-up strip) ---
+float fFluid(vec2 p){
+  vec2 q = p*0.55/uSize;
+  vec2 w1 = vec2(fbm3(q + L), fbm3(q + L + 4.7));
+  vec2 w2 = vec2(fbm3(q + 2.0*w1 + vec2(1.7,9.2) + L*0.5), fbm3(q + 2.0*w1 + vec2(8.3,2.8)));
+  float v = fbm3(q + uSpacing*8.*w2);
+  return smoothstep(0.2, 0.8, v + uBend*0.2*(p.y));
+}
+
+float field(vec2 p){
+  if(uMode==0) return fArcs(p);
+  if(uMode==1) return fSpiral(p);
+  if(uMode==2) return fBeads(p);
+  if(uMode==3) return fRibbon(p);
+  return fFluid(p);
+}
+
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec2 p = (gl_FragCoord.xy - 0.5*uRes) / uRes.y * 2.0;
+  L = vec2(cos(uPhase), sin(uPhase)) * uMotion + uFlow;
+
+  p -= uOffset;
+  p = rot(uRot + sin(uPhase)*uRotWobble) * p;
+  p /= uScale;
+
+  // domain warp (makes everything feel liquid/thermal)
+  vec2 wq = p*uWarpScale + uSeed;
+  p += (vec2(fbm(wq + L), fbm(wq - L.yx + 5.2)) - 0.5) * uWarp;
+  p += (vec2(fbm(wq*2.7 + L*1.7 + 11.), fbm(wq*2.7 - L*1.7 + 3.)) - 0.5) * uWarp * 0.45;
+
+  // directional smear (motion streaks)
+  float v = 0.;
+  if(uSmear > 0.001){
+    vec2 dir = vec2(cos(uSmearAngle), sin(uSmearAngle));
+    for(int k=0;k<9;k++){
+      float o = (float(k)/8. - .5) * uSmear;
+      v += field(p + dir*o) * (1.0 - abs(float(k)/8.-.5));
+    }
+    v /= 4.5 + 0.5; // sum of tent weights ~ 5
+    v *= 1.1;
+  } else {
+    v = field(p);
+  }
+
+  v += (fbm(p*3. + L*0.8 + 17.) - 0.5) * uHeatNoise * smoothstep(0., 0.2, v);
+  v = clamp((v - uThresh) * uGain, 0., 1.);
+  v = pow(v, uGamma);
+
+  vec3 col = texture(uRamp, vec2(v, .5)).rgb;
+  col = mix(uBg, col, smoothstep(0., max(uHalo, 1e-3), v));
+
+  // vignette
+  float vig = 1.0 - uVignette*pow(length(uv - .5)*1.35, 2.2);
+  col *= vig;
+
+  // film grain (resolution independent)
+  float gs = max(uGrainSize * uRes.y/1080., 0.5);
+  vec2 gp = floor(gl_FragCoord.xy / gs);
+  vec2 fo = vec2(uFrame*17.13, uFrame*3.71);
+  float n = (hash(gp + fo) + hash(gp + fo + 31.7) + hash(gp + fo + 71.3)) / 3.0 - 0.5;
+  float lum = dot(col, vec3(.299,.587,.114));
+  col += n * uGrain * mix(1.0, 0.65, lum*uBlurGrain) * 2.0;
+
+  col *= uFade;
+  outColor = vec4(clamp(col,0.,1.), 1.);
+}`;
+
+// ---------------------------------------------------------------------------
+// Presets (tuned to the reference tiles)
+// ---------------------------------------------------------------------------
+const MODES = { 'Crescents': 0, 'Vortex': 1, 'Bead trail': 2, 'Ribbon': 3, 'Liquid': 4 };
+
+const BASE = {
+  mode: 'Crescents', count: 7, spacing: 0.13, size: 0.75, bend: 0.35, soft: 1, stretch: 1, breakup: 0.3,
+  offsetX: 0, offsetY: 0, rotation: 0, scale: 1,
+  warp: 0.12, warpScale: 1.6, motion: 0.35, rotWobble: 0.04, seed: 3.1,
+  smear: 0, smearAngle: 0,
+  thresh: 0.02, gain: 1.1, gamma: 0.9, halo: 0.22, hardness: 0.3,
+  grain: 0.06, grainSize: 1.3, vignette: 0.15, blurGrain: 0.5,
+  bg: '#1e1e1e',
+  blend: 0.45, heatNoise: 0.35, speed: 0.25, motionPreset: 'None', motionAmt: 1, flow: 0, flowAngle: 0,
+  duration: 6, fps: 30, fade: true, fadeDur: 0.8, gifWidth: 640,
+};
+
+const PRESETS = {
+  'Ember Arcs': {
+    mode: 'Crescents', count: 7, spacing: 0.19, size: 0.85, bend: 0.55, soft: 1.25, breakup: 0.3,
+    offsetX: 0.0, offsetY: -0.05, rotation: 0, scale: 1.15,
+    warp: 0.16, warpScale: 1.8, motion: 0.25, smear: 0.16, smearAngle: 0, thresh: 0.04, gain: 1.05, gamma: 1.0, halo: 0.22, hardness: 0.3,
+    stops: [[0.00,'#1e1e1e'],[0.10,'#5a2c2a'],[0.24,'#e2776c'],[0.36,'#ff8a73'],[0.46,'#32d97c'],[0.58,'#4fb4ff'],[0.74,'#a6ecff'],[0.88,'#aaa6ff'],[1.00,'#bdb8ff']],
+  },
+  'Indigo Vortex': {
+    mode: 'Vortex', spacing: 0.2, size: 0.95, bend: 0.1, soft: 1.3, stretch: 0.6, breakup: 0.3,
+    offsetX: 0.0, offsetY: 0, rotation: -0.6, scale: 1.05,
+    warp: 0.2, warpScale: 1.3, motion: 0.3, smear: 0, thresh: 0.04, gain: 1.1, gamma: 0.95, halo: 0.3, hardness: 0.35,
+    stops: [[0.00,'#1e1e1e'],[0.12,'#2a1f73'],[0.26,'#4f47d6'],[0.40,'#6f8ff2'],[0.52,'#8fc6f7'],[0.60,'#5b8a24'],[0.68,'#7ea436'],[0.74,'#e6f5d8'],[0.84,'#ffc457'],[1.00,'#ffd98f']],
+  },
+  'Coral Beads': {
+    mode: 'Bead trail', count: 13, spacing: 0.12, size: 1.0, bend: 0.5, soft: 1.15, breakup: 0.15,
+    offsetX: 0.0, offsetY: 0.0, rotation: -0.6, scale: 1.05,
+    warp: 0.15, warpScale: 1.6, motion: 0.25, smear: 0, thresh: 0.05, gain: 1.15, gamma: 0.9, halo: 0.16, hardness: 0.45,
+    stops: [[0.00,'#1e1e1e'],[0.10,'#4a2423'],[0.24,'#f0706a'],[0.50,'#f6806f'],[0.62,'#c58ad0'],[0.74,'#9c9dff'],[1.00,'#aab3ff']],
+  },
+  'Moss Ribbon': {
+    mode: 'Ribbon', count: 6, spacing: 0.13, size: 0.95, bend: 0.85, soft: 1.0, breakup: 0.35,
+    offsetX: 0.0, offsetY: 0.0, rotation: -0.7, scale: 1.0,
+    warp: 0.15, warpScale: 1.6, motion: 0.3, smear: 0, thresh: 0.03, gain: 1.15, gamma: 0.95, halo: 0.22, hardness: 0.4,
+    stops: [[0.00,'#1e1e1e'],[0.10,'#2f3b14'],[0.26,'#6f8d2b'],[0.42,'#7a9a34'],[0.52,'#f07272'],[0.64,'#e88fb0'],[0.74,'#b9b6ff'],[0.84,'#e4e4ff'],[0.92,'#3fc2c9'],[1.00,'#38b6be']],
+  },
+  'Liquid Thermal': {
+    mode: 'Liquid', spacing: 0.3, size: 1.0, bend: 0.4, soft: 1, breakup: 0,
+    warp: 0.2, warpScale: 0.8, motion: 0.5, smear: 0, thresh: 0.0, gain: 1.05, gamma: 1.0, halo: 0.02, hardness: 0.15,
+    stops: [[0.00,'#1a1626'],[0.14,'#2c2470'],[0.28,'#5f3a34'],[0.40,'#e0736a'],[0.50,'#4f8a2b'],[0.60,'#38d07d'],[0.70,'#5fb0ff'],[0.82,'#a7ecff'],[0.92,'#d4ccff'],[1.00,'#fff1c9']],
+  },
+};
+
+const params = { ...BASE };
+let stops = PRESETS['Ember Arcs'].stops.map(s => ({ pos: s[0], color: s[1] }));
+
+// ---------------------------------------------------------------------------
+// GL setup
+// ---------------------------------------------------------------------------
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+const statusEl = document.getElementById('status');
+if (!gl) { statusEl.textContent = 'WebGL2 is not available in this browser.'; throw new Error('no webgl2'); }
+
+function sh(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(s)); statusEl.textContent = 'Shader error, see console'; }
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const aLoc = gl.getAttribLocation(prog, 'a');
+gl.enableVertexAttribArray(aLoc);
+gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
+const U = {};
+['uRes','uFlow','uPhase','uFrame','uFade','uMode','uOffset','uRot','uRotWobble','uScale','uStretch','uWarp','uWarpScale','uMotion','uSeed',
+ 'uCount','uSpacing','uSize','uBend','uSoft','uBreakup','uSmear','uSmearAngle','uThresh','uHeatNoise','uGain','uGamma','uHalo',
+ 'uGrain','uGrainSize','uVignette','uBlurGrain','uBg','uRamp'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+
+// palette ramp texture
+const rampTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, rampTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+const hex = h => { const n = parseInt(h.replace('#',''), 16); return [(n>>16)&255, (n>>8)&255, n&255]; };
+function buildRamp() {
+  const s = [...stops].sort((a,b) => a.pos - b.pos);
+  const N = 512, data = new Uint8Array(N*4);
+  const k = 1 + params.hardness * 5; // band crispness
+  for (let i = 0; i < N; i++) {
+    const t = i/(N-1);
+    let j = 0; while (j < s.length-1 && t > s[j+1].pos) j++;
+    const a = s[j], b = s[Math.min(j+1, s.length-1)];
+    let f = b.pos > a.pos ? (t - a.pos)/(b.pos - a.pos) : 0;
+    f = Math.min(1, Math.max(0, f));
+    f = Math.min(1, Math.max(0, (f - 0.5)*k + 0.5));
+    f = f*f*(3-2*f);
+    const ca = hex(a.color), cb = hex(b.color);
+    for (let c = 0; c < 3; c++) data[i*4+c] = Math.round(ca[c] + (cb[c]-ca[c])*f);
+    data[i*4+3] = 255;
+  }
+  // contour blend: 3 box-blur passes along the ramp ~ gaussian, widens every color transition
+  const r = Math.round(params.blend * 48);
+  for (let pass = 0; pass < 3 && r > 0; pass++) {
+    const src = data.slice();
+    for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (let j = -r; j <= r; j++) sum += src[Math.min(N-1, Math.max(0, i+j))*4+c];
+      data[i*4+c] = sum / (2*r+1);
+    }
+  }
+  gl.bindTexture(gl.TEXTURE_2D, rampTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+}
+buildRamp();
+
+// Motion presets: e eases 0 -> 1 -> 0 over one loop, so every loop starts and ends at rest
+const MOTIONS = {
+  'None': () => {},
+  'Heat up & cool': (P, e) => { P.gain *= e; },
+  'Breathe': (P, e, a) => { P.scale *= 1 + 0.3*a*e; },
+  'Swing': (P, e, a) => { P.rotation += 1.2*a*e; },
+  'Melt': (P, e, a) => { P.warp += 0.5*a*e; P.heatNoise += 0.5*a*e; },
+  'Drift': (P, e, a) => { P.offsetX += 0.7*a*e; },
+  'Smear': (P, e, a) => { P.smear += 0.6*a*e; },
+  'Bloom': (P, e, a) => { P.soft *= 1 + 0.8*a*e; P.size *= 1 + 0.25*a*e; },
+};
+function withMotion(phase) {
+  const P = { ...params };
+  MOTIONS[params.motionPreset](P, 0.5 - 0.5*Math.cos(phase), params.motionAmt);
+  return P;
+}
+window.__withMotion = withMotion; window.__MOTIONS = MOTIONS;
+function render(w, h, phase, frame, fade = 1) {
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  const P = withMotion(phase);
+  gl.uniform2f(U.uRes, w, h);
+  gl.uniform1f(U.uPhase, phase);
+  const ft = P.flow * phase * P.duration / (Math.PI*2); // ponytail: flow drift is linear, so loops only stay seamless at flow 0
+  gl.uniform2f(U.uFlow, Math.cos(P.flowAngle)*ft, Math.sin(P.flowAngle)*ft);
+  gl.uniform1f(U.uFrame, frame % 997);
+  gl.uniform1f(U.uFade, fade);
+  gl.uniform1i(U.uMode, MODES[P.mode]);
+  gl.uniform2f(U.uOffset, P.offsetX, P.offsetY);
+  gl.uniform1f(U.uRot, P.rotation);
+  gl.uniform1f(U.uRotWobble, P.rotWobble);
+  gl.uniform1f(U.uScale, P.scale);
+  gl.uniform1f(U.uStretch, P.stretch);
+  gl.uniform1f(U.uWarp, P.warp);
+  gl.uniform1f(U.uWarpScale, P.warpScale);
+  gl.uniform1f(U.uMotion, P.motion);
+  gl.uniform1f(U.uSeed, P.seed);
+  gl.uniform1f(U.uCount, P.count);
+  gl.uniform1f(U.uSpacing, P.spacing);
+  gl.uniform1f(U.uSize, P.size);
+  gl.uniform1f(U.uBend, P.bend);
+  gl.uniform1f(U.uSoft, P.soft);
+  gl.uniform1f(U.uBreakup, P.breakup);
+  gl.uniform1f(U.uSmear, P.smear);
+  gl.uniform1f(U.uSmearAngle, P.smearAngle);
+  gl.uniform1f(U.uThresh, P.thresh);
+  gl.uniform1f(U.uHeatNoise, P.heatNoise);
+  gl.uniform1f(U.uGain, P.gain);
+  gl.uniform1f(U.uGamma, P.gamma);
+  gl.uniform1f(U.uHalo, P.halo);
+  gl.uniform1f(U.uGrain, P.grain);
+  gl.uniform1f(U.uGrainSize, P.grainSize);
+  gl.uniform1f(U.uVignette, P.vignette);
+  gl.uniform1f(U.uBlurGrain, P.blurGrain);
+  gl.uniform3fv(U.uBg, hex(P.bg).map(v => v/255));
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rampTex);
+  gl.uniform1i(U.uRamp, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// ---------------------------------------------------------------------------
+// Preview loop (seamless: phase walks a full circle every `duration` seconds)
+// ---------------------------------------------------------------------------
+let paused = false, busy = false, frameCount = 0, simT = 0, last = performance.now();
+const phaseNow = () => simT / params.duration * Math.PI * 2;
+const moving = () => params.speed > 0 && !paused;
+function previewSize() {
+  const r = document.getElementById('wrap').getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(320, Math.round(r.width * dpr));
+  return [w, Math.round(w * 9/16)];
+}
+function loop(now) {
+  const dt = Math.min(0.1, (now - last)/1000); last = now;
+  if (moving()) { simT += dt * params.speed; frameCount++; }
+  if (!busy) { const [w, h] = previewSize(); render(w, h, phaseNow(), frameCount); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+window.__render = render; window.__params = params; window.__applyPreset = (n) => applyPreset(n);
+
+// ---------------------------------------------------------------------------
+// Presets UI + controls
+// ---------------------------------------------------------------------------
+let gui = null, stopsFolder = null;
+function applyPreset(name) {
+  const p = PRESETS[name];
+  Object.assign(params, BASE, p);
+  delete params.stops;
+  stops = p.stops.map(s => ({ pos: s[0], color: s[1] }));
+  buildRamp();
+  if (gui) { gui.controllersRecursive().forEach(c => c.updateDisplay()); rebuildStops(); }
+  document.querySelectorAll('#presets button').forEach(b => b.classList.toggle('on', b.dataset.name === name));
+}
+
+const presetsEl = document.getElementById('presets');
+function makeThumbs() {
+  const saved = { ...params }, savedStops = stops;
+  for (const name of Object.keys(PRESETS)) {
+    applyPreset(name);
+    render(320, 180, 0.0, 0);
+    const b = document.createElement('button');
+    b.dataset.name = name;
+    b.innerHTML = `<img src="${canvas.toDataURL('image/jpeg', 0.85)}"><span>${name}</span>`;
+    b.onclick = () => applyPreset(name);
+    presetsEl.appendChild(b);
+  }
+}
+makeThumbs();
+applyPreset('Ember Arcs');
+
+function rebuildStops() {
+  if (!stopsFolder) return;
+  [...stopsFolder.controllers].forEach(c => c.destroy());
+  [...stopsFolder.folders].forEach(f => f.destroy());
+  stopsFolder.add({ add() { stops.push({ pos: 1, color: '#ffffff' }); buildRamp(); rebuildStops(); } }, 'add').name('+ Add stop');
+  stops.forEach((s, i) => {
+    const f = stopsFolder.addFolder(`Stop ${i+1}`);
+    f.addColor(s, 'color').onChange(buildRamp);
+    f.add(s, 'pos', 0, 1, 0.005).name('position').onChange(buildRamp);
+    f.add({ remove() { if (stops.length > 2) { stops.splice(i, 1); buildRamp(); rebuildStops(); } } }, 'remove');
+    f.close();
+  });
+}
+
+try {
+  const { default: GUI } = await import('https://cdn.jsdelivr.net/npm/lil-gui@0.19.2/+esm');
+  gui = new GUI({ container: document.getElementById('panel'), title: 'Effect controls' });
+  const shape = gui.addFolder('Shape');
+  shape.add(params, 'mode', Object.keys(MODES));
+  shape.add(params, 'count', 1, 18, 1);
+  shape.add(params, 'spacing', 0.01, 0.6, 0.005);
+  shape.add(params, 'size', 0.2, 2, 0.01);
+  shape.add(params, 'bend', -1.5, 1.5, 0.01);
+  shape.add(params, 'soft', 0.3, 3, 0.01).name('softness / blur');
+  shape.add(params, 'stretch', 0.2, 2, 0.01).name('stretch (vortex)');
+  shape.add(params, 'breakup', 0, 1, 0.01).name('organic breakup');
+  const tr = gui.addFolder('Transform');
+  tr.add(params, 'offsetX', -1.5, 1.5, 0.01);
+  tr.add(params, 'offsetY', -1, 1, 0.01);
+  tr.add(params, 'rotation', -3.14, 3.14, 0.01);
+  tr.add(params, 'scale', 0.3, 3, 0.01);
+  const mo = gui.addFolder('Physics');
+  mo.add(params, 'speed', 0, 4, 0.01).name('speed (0 = still)');
+  mo.add(params, 'motionAmt', 0, 3, 0.01).name('motion preset amount');
+  mo.add(params, 'flow', 0, 1, 0.005).name('flow strength');
+  mo.add(params, 'flowAngle', -3.14, 3.14, 0.01).name('flow direction');
+  mo.add(params, 'warp', 0, 1, 0.005).name('turbulence');
+  mo.add(params, 'warpScale', 0.2, 6, 0.05).name('warp detail');
+  mo.add(params, 'motion', 0, 2, 0.01).name('wander');
+  mo.add(params, 'rotWobble', 0, 0.5, 0.005).name('sway');
+  mo.add(params, 'smear', 0, 0.8, 0.005).name('smear length');
+  mo.add(params, 'smearAngle', -3.14, 3.14, 0.01).name('smear angle');
+  mo.add(params, 'seed', 0, 100, 0.1);
+  const th = gui.addFolder('Thermal mapping');
+  th.add(params, 'thresh', -0.3, 0.6, 0.005).name('threshold');
+  th.add(params, 'gain', 0.2, 3, 0.01).name('heat gain');
+  th.add(params, 'gamma', 0.3, 3, 0.01);
+  th.add(params, 'heatNoise', 0, 1, 0.01).name('heat noise');
+  th.add(params, 'halo', 0, 1, 0.01).name('halo fade');
+  th.add(params, 'hardness', 0, 1, 0.01).name('band hardness').onChange(buildRamp);
+  th.add(params, 'blend', 0, 1, 0.01).name('contour blend').onChange(buildRamp);
+  th.addColor(params, 'bg').name('background');
+  stopsFolder = th.addFolder('Color stops'); stopsFolder.close();
+  rebuildStops();
+  const gr = gui.addFolder('Film grain');
+  gr.add(params, 'grain', 0, 0.3, 0.001).name('amount');
+  gr.add(params, 'grainSize', 0.5, 5, 0.05).name('size');
+  gr.add(params, 'blurGrain', 0, 1, 0.01).name('less on highlights');
+  gr.add(params, 'vignette', 0, 1, 0.01);
+  const ex = gui.addFolder('Export');
+  ex.add(params, 'duration', 1, 20, 0.5).name('loop length (s)');
+  ex.add(params, 'fps', [12, 15, 24, 30, 60]);
+  ex.add(params, 'fade').name('fade in / out');
+  ex.add(params, 'fadeDur', 0.1, 3, 0.05).name('fade length (s)');
+  ex.add(params, 'gifWidth', [480, 640, 800, 960, 1280]).name('GIF width');
+  gui.add({ copy() { navigator.clipboard?.writeText(JSON.stringify({ ...params, stops: stops.map(s => [s.pos, s.color]) }, null, 1)); statusEl.textContent = 'Settings copied as JSON'; } }, 'copy').name('Copy settings JSON');
+} catch (e) {
+  document.getElementById('panel').innerHTML = '<p style="padding:16px;color:#999">Controls library failed to load. Presets and export still work.</p>';
+}
+
+// ---------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------
+const motionSel = document.getElementById('motion');
+motionSel.innerHTML = Object.keys(MOTIONS).map(m => `<option>${m}</option>`).join('');
+motionSel.onchange = () => {
+  params.motionPreset = motionSel.value;
+  if (params.motionPreset !== 'None' && params.speed < 1) params.speed = 1; // one full loop per "loop length"
+  simT = 0; // restart from rest
+  gui?.controllersRecursive().forEach(c => c.updateDisplay());
+};
+document.getElementById('pause').onclick = (e) => { paused = !paused; e.target.textContent = paused ? 'Play' : 'Pause'; };
+document.getElementById('randomize').onclick = () => {
+  const r = (a, b) => a + Math.random()*(b-a);
+  params.seed = r(0, 100); params.warp = r(0.05, 0.3); params.bend = r(-0.8, 0.9);
+  params.rotation = r(-1.2, 1.2); params.count = Math.round(r(4, 14)); params.spacing = r(0.05, 0.5);
+  params.soft = r(0.7, 1.6); params.breakup = r(0, 0.6);
+  gui?.controllersRecursive().forEach(c => c.updateDisplay());
+};
+
+const resSel = document.getElementById('res');
+const getRes = () => resSel.value.split('x').map(Number);
+const stamp = () => { const d = new Date(); const p = n => String(n).padStart(2, '0'); return `${p(d.getDate())}-${p(d.getMonth()+1)}-${d.getFullYear()}`; };
+const slug = () => (document.querySelector('#presets button.on')?.dataset.name || 'custom').toLowerCase().replace(/\s+/g, '-');
+let dl = null;
+if (window.claude?.use) window.claude.use('downloads').then(d => dl = d).catch(() => {});
+async function save(blob, name) {
+  if (dl) {
+    try { await dl.save({ filename: name, data: blob }); statusEl.textContent = `Saved ${name}`; }
+    catch (e) { statusEl.textContent = e?.code === 'declined' ? 'Download cancelled' : `Download failed (${e?.code || 'error'})`; }
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+// ponytail: speed rounds to whole cycles per export so the loop closes; speed 0 exports a still clip
+const exPhase = (i, n) => params.speed > 0 ? (i/n) * Math.PI * 2 * Math.max(1, Math.round(params.speed)) : phaseNow();
+const exFrame = i => params.speed > 0 ? i : frameCount;
+function fadeAt(i, n) {
+  if (!params.fade) return 1;
+  const fF = Math.max(1, Math.round(params.fadeDur * params.fps));
+  const e = x => x*x*(3-2*x);
+  return Math.min(1, e(Math.min(1, i/fF)), e(Math.min(1, (n-1-i)/fF)));
+}
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+document.getElementById('png').onclick = () => {
+  busy = true;
+  const [w, h] = getRes();
+  render(w, h, phaseNow(), frameCount);
+  canvas.toBlob(b => { save(b, `${stamp()}-thermal-${slug()}.png`); busy = false; }, 'image/png');
+};
+
+document.getElementById('mp4').onclick = async () => {
+  if (busy) return;
+  busy = true;
+  const [w, h] = getRes();
+  const fps = params.fps, n = Math.round(params.duration * fps);
+  try {
+    if (!('VideoEncoder' in window)) throw new Error('no-webcodecs');
+    const { Muxer, ArrayBufferTarget } = await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/+esm');
+    const target = new ArrayBufferTarget();
+    const muxer = new Muxer({ target, video: { codec: 'avc', width: w, height: h }, fastStart: 'in-memory' });
+    let err = null;
+    const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => err = e });
+    const codec = w > 1920 ? 'avc1.640033' : 'avc1.640028';
+    enc.configure({ codec, width: w, height: h, bitrate: w > 1920 ? 40e6 : 16e6, framerate: fps });
+    for (let i = 0; i < n; i++) {
+      render(w, h, exPhase(i, n), exFrame(i), fadeAt(i, n));
+      const vf = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6/fps) });
+      enc.encode(vf, { keyFrame: i % (fps*2) === 0 }); vf.close();
+      if (err) throw err;
+      if (i % 5 === 0) { statusEl.textContent = `Encoding MP4… ${Math.round(100*i/n)}%`; await tick(); }
+      while (enc.encodeQueueSize > 8) await tick();
+    }
+    await enc.flush(); muxer.finalize();
+    statusEl.textContent = 'MP4 ready, confirm the download';
+    busy = false;
+    await save(new Blob([target.buffer], { type: 'video/mp4' }), `${stamp()}-thermal-${slug()}.mp4`);
+  } catch (e) {
+    console.warn(e);
+    statusEl.textContent = 'MP4 encoding needs Chrome, Edge or Safari 17+ (WebCodecs).';
+  }
+  busy = false;
+};
+
+document.getElementById('gif').onclick = async () => {
+  if (busy) return;
+  busy = true;
+  try {
+    const { GIFEncoder, quantize, applyPalette } = await import('https://cdn.jsdelivr.net/npm/gifenc@1.0.3/+esm');
+    const gw = Number(params.gifWidth), gh = Math.round(gw * 9/16);
+    const fps = Math.min(params.fps, 25), n = Math.round(params.duration * fps);
+    const c2 = document.createElement('canvas'); c2.width = gw; c2.height = gh;
+    const ctx = c2.getContext('2d', { willReadFrequently: true });
+    const gif = GIFEncoder();
+    for (let i = 0; i < n; i++) {
+      render(gw, gh, exPhase(i, n), exFrame(i), fadeAt(i, n));
+      ctx.drawImage(canvas, 0, 0);
+      const { data } = ctx.getImageData(0, 0, gw, gh);
+      const pal = quantize(data, 256);
+      gif.writeFrame(applyPalette(data, pal), gw, gh, { palette: pal, delay: Math.round(1000/fps) });
+      if (i % 3 === 0) { statusEl.textContent = `Encoding GIF… ${Math.round(100*i/n)}%`; await tick(); }
+    }
+    gif.finish();
+    statusEl.textContent = 'GIF ready, confirm the download';
+    busy = false;
+    await save(new Blob([gif.bytes()], { type: 'image/gif' }), `${stamp()}-thermal-${slug()}.gif`);
+  } catch (e) { console.warn(e); statusEl.textContent = 'GIF export failed, see console.'; }
+  busy = false;
+};
+</script>
+</body>
+</html>
