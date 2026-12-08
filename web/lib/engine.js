@@ -227,6 +227,7 @@ export function createEngine(canvas) {
     clearDrawing,
     setSlots(canvases) { slots = canvases.map((c) => ({ c, ctx: c.getContext("2d") })) },
     setPaused(p) { paused = p },
+    time() { return simT % params.duration },
     restart() { simT = 0 },
     randomize() {
       const r = (a, b) => a + Math.random() * (b - a)
