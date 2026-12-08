@@ -38,7 +38,7 @@ const SECTIONS: { title: string; open?: boolean; ctls: Ctl[] }[] = [
 ]
 const RAMP_KEYS = new Set(["hardness", "blend"])
 const RESOLUTIONS = ["1280x720", "1920x1080", "3840x2160"]
-const TEMPLATES = ["16:9 canvas", "Poster pair", "Poster", "Story 9:16", "Square post"] as const
+const TEMPLATES = ["16:9 canvas", "Poster pair", "Poster", "Story 9:16", "Square post", "Mixtape cover", "Gig bands", "Lineup poster", "Night flyer"] as const
 type Template = (typeof TEMPLATES)[number]
 
 const stamp = () => new Date().toISOString().slice(0, 10)
@@ -52,8 +52,8 @@ function save(blob: Blob, name: string) {
 }
 
 // Every slot in a template is the same size: the engine renders once per frame and copies into each.
-const Edit = ({ as: Tag, children }: { as: "h2" | "p"; children: React.ReactNode }) => (
-  <Tag contentEditable suppressContentEditableWarning spellCheck={false}>{children}</Tag>
+const Edit = ({ as: Tag, className, children }: { as: "h2" | "p"; className?: string; children: React.ReactNode }) => (
+  <Tag className={className} contentEditable suppressContentEditableWarning spellCheck={false}>{children}</Tag>
 )
 function Mockup({ name }: { name: Template }) {
   switch (name) {
@@ -72,7 +72,79 @@ function Mockup({ name }: { name: Template }) {
       return <div className="m square bleed"><canvas className="slot" /><div className="txt"><Edit as="h2">Top genre:<br />Heat</Edit><Edit as="p">@yourhandle</Edit></div></div>
     case "16:9 canvas":
       return <div className="m full"><canvas className="slot" /></div>
+    case "Mixtape cover":
+      return (
+        <div className="m mix">
+          <canvas className="slot" />
+          <div className="ov">
+            <Edit as="h2" className="mix-word">cura</Edit>
+            <Edit as="p" className="mix-title">Sentimento</Edit>
+            <Edit as="p" className="mix-vol">Vol.1</Edit>
+            <Edit as="p" className="mix-small">Weekly Playlist Nº1<br />1 February – 7 February<br />Duration 42 min</Edit>
+            <Edit as="p" className="mix-sub">selects</Edit>
+            <div className="mix-names">
+              {["Bullion", "Daniel Avery", "Health", "Kelly Lee Owens", "Oneohtrix Point Never", "Carbou", "Darkside", "Il Quadro di Troisi", "Lewis Ofman", "Salem"].map((n) => (
+                <Edit key={n} as="p">{n}</Edit>
+              ))}
+            </div>
+          </div>
+        </div>
+      )
+    case "Gig bands":
+      return (
+        <div className="m bands">
+          <canvas className="slot" />
+          <div className="ov">
+            <Edit as="p" className="bands-host">Rose Avenue<br />&amp; Zamna present</Edit>
+            <div className="bands-rule" />
+            <Edit as="h2" className="bands-title">Rüfüs<br />du Sol</Edit>
+            <Edit as="p" className="bands-dj">DJ set</Edit>
+            <Edit as="p" className="bands-date">Thursday Jan 11<br />Zamna Tulum, MX</Edit>
+            <Edit as="p" className="bands-lineup">+ Full<br />lineup TBA</Edit>
+          </div>
+        </div>
+      )
+    case "Lineup poster":
+      return (
+        <div className="m lineup">
+          <canvas className="slot" />
+          <div className="ov">
+            <Edit as="p" className="lineup-presents">P-Rallel presents</Edit>
+            <Edit as="h2" className="lineup-title">Nevermind</Edit>
+            <div className="lineup-names">
+              {["p→rallel", "A–Z", "Charisse C", "Jordss", "Nosa", "Scratchclart", "Tommy Gold", "+ Special guests"].map((n) => (
+                <Edit key={n} as="p">{n}</Edit>
+              ))}
+            </div>
+            <Edit as="p" className="lineup-date">Saturday 22nd October<br />Village Underground, London</Edit>
+          </div>
+        </div>
+      )
+    case "Night flyer":
+      return (
+        <div className="m flyer">
+          <canvas className="slot" />
+          <div className="ov">
+            <Edit as="p" className="flyer-top">Primer The Room @ Noches de Sol</Edit>
+            <div className="flyer-chips">
+              <Edit as="p">8 de junio</Edit>
+              <Edit as="p">Luz de Gas</Edit>
+              <Edit as="p">00:00 till 05:00</Edit>
+            </div>
+            <Edit as="h2" className="flyer-title">The Room ®<br />Till Sunrise<br />@ Luz de Gas</Edit>
+            <Edit as="p" className="flyer-foot">The Room</Edit>
+          </div>
+        </div>
+      )
   }
+}
+
+// Each new template opens with the colour look from its reference
+const TEMPLATE_LOOK: Partial<Record<Template, string>> = {
+  "Mixtape cover": "Cura Haze",
+  "Gig bands": "Prism Bands",
+  "Lineup poster": "Acid Lime",
+  "Night flyer": "Neon Red",
 }
 
 function Loader({ ready }: { ready: boolean }) {
@@ -300,7 +372,18 @@ export function Studio() {
           <aside className="flex w-[300px] shrink-0 flex-col border-l max-md:w-auto">
             <ScrollArea className="min-h-0 flex-1">
               <Section title="Template" open>
-                <ToggleGroup type="single" value={tpl} onValueChange={(v) => v && setTpl(v as Template)} className="grid w-full grid-cols-2 gap-2">
+                <ToggleGroup
+                  type="single"
+                  value={tpl}
+                  onValueChange={(v) => {
+                    if (!v) return
+                    const t = v as Template
+                    setTpl(t)
+                    const suggested = TEMPLATE_LOOK[t]
+                    if (suggested && eng) { eng.applyPreset(suggested); setLook(suggested); bump() }
+                  }}
+                  className="grid w-full grid-cols-2 gap-2"
+                >
                   {TEMPLATES.map((t) => <ToggleGroupItem key={t} value={t} className={tileClass}>{t}</ToggleGroupItem>)}
                 </ToggleGroup>
               </Section>

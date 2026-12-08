@@ -323,6 +323,27 @@ const PRESETS = {
     mode: 'Drawing only', warp: 0.12, warpScale: 1.8, motion: 0.35, smear: 0.08, thresh: 0.02, gain: 1.2, gamma: 0.9, halo: 0.18, hardness: 0.35,
     stops: [[0.00,'#1e1e1e'],[0.10,'#5a2c2a'],[0.24,'#e2776c'],[0.36,'#ff8a73'],[0.46,'#32d97c'],[0.58,'#4fb4ff'],[0.74,'#a6ecff'],[0.88,'#aaa6ff'],[1.00,'#bdb8ff']],
   },
+  // Looks for the reference-inspired templates
+  'Cura Haze': {
+    mode: 'Liquid', spacing: 0.3, size: 1.0, bend: 0.4, soft: 1, breakup: 0, warp: 0.25, warpScale: 0.8, motion: 0.5,
+    thresh: 0.0, gain: 0.9, gamma: 1.2, halo: 0.3, hardness: 0.2,
+    stops: [[0.00,'#1d1830'],[0.18,'#7d6fb8'],[0.34,'#c9a6e0'],[0.46,'#ffb27a'],[0.58,'#ff5a2a'],[0.70,'#d62a1f'],[0.84,'#6a1a1c'],[1.00,'#120d14']],
+  },
+  'Prism Bands': {
+    mode: 'Waves', count: 5, spacing: 0.28, size: 1.3, bend: 0.2, soft: 1.4, breakup: 0.2, warp: 0.1, warpScale: 1.4, motion: 0.35,
+    thresh: 0.03, gain: 1.05, gamma: 1, halo: 0.3, hardness: 0.25,
+    stops: [[0.00,'#0d0a12'],[0.20,'#2b2d8f'],[0.36,'#7b5cff'],[0.50,'#ff5fa2'],[0.64,'#ffb36b'],[0.78,'#ffe9a0'],[0.90,'#7fd6ff'],[1.00,'#1a1030']],
+  },
+  'Acid Lime': {
+    mode: 'Blobs', count: 9, spacing: 0.22, size: 1.1, soft: 1.3, breakup: 0.3, warp: 0.15, warpScale: 1.4, motion: 0.6,
+    thresh: 0.04, gain: 1.2, gamma: 0.9, halo: 0.35, hardness: 0.2, bg: '#e8ec3a',
+    stops: [[0.00,'#e8ec3a'],[0.20,'#d9e83a'],[0.40,'#f5a52a'],[0.55,'#ff4d2e'],[0.70,'#a9a6a0'],[0.85,'#e6e3dc'],[1.00,'#f0f5b0']],
+  },
+  'Neon Red': {
+    mode: 'Liquid', spacing: 0.35, size: 1.1, bend: 0.6, warp: 0.25, warpScale: 1.0, motion: 0.5,
+    thresh: 0.02, gain: 1.2, gamma: 0.85, halo: 0.3, hardness: 0.25,
+    stops: [[0.00,'#2a0205'],[0.25,'#8c0b10'],[0.50,'#e8262c'],[0.70,'#ff8a2a'],[0.85,'#ffd23f'],[1.00,'#fff6c2']],
+  },
 };
 
 export { VERT, FRAG, MODES, BASE, PRESETS };

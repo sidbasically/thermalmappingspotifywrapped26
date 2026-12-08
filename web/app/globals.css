@@ -144,3 +144,43 @@
 .m.bleed .slot { position: absolute; inset: 0; height: 100%; }
 .m.bleed .txt { position: relative; height: 100%; color: #fff; text-shadow: 0 1px 14px rgb(0 0 0 / .35); }
 .m .txt { pointer-events: none; } .m .txt > * { pointer-events: auto; }
+
+/* Reference-inspired templates. Overlay text sits in .ov, which passes clicks through except on the text. */
+.m .ov { position: absolute; inset: 0; pointer-events: none; }
+.m .ov [contenteditable] { pointer-events: auto; }
+.m.bleed-art .slot, .m.mix .slot, .m.bands .slot, .m.lineup .slot, .m.flyer .slot { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* Mixtape cover: lowercase wordmark top-left, title row, artist grid */
+.m.mix { height: min(70vh, 640px); aspect-ratio: 3 / 4; background: #000; color: #ffe39a; }
+.m .mix-word { position: absolute; left: 4cqw; top: 2cqw; margin: 0; font-size: 34cqw; font-weight: 400; letter-spacing: -0.05em; line-height: 1; }
+.m .mix-title { position: absolute; left: 52cqw; top: 5cqw; margin: 0; font-size: 8cqw; font-weight: 400; letter-spacing: -0.02em; line-height: 1; }
+.m .mix-vol { position: absolute; right: 5cqw; top: 14cqw; margin: 0; font-size: 4.5cqw; font-weight: 400; }
+.m .mix-small { position: absolute; left: 67cqw; top: 20cqw; margin: 0; font-size: 2.2cqw; font-weight: 400; line-height: 1.3; }
+.m .mix-sub { position: absolute; left: 5cqw; top: 36cqw; margin: 0; font-size: 6cqw; font-weight: 400; }
+.m .mix-names { position: absolute; left: 5cqw; right: 5cqw; bottom: 4cqw; display: grid; grid-template-columns: repeat(5, 1fr); gap: 1.2cqw 2cqw; }
+.m .mix-names p { margin: 0; font-size: 2cqw; font-weight: 600; text-transform: uppercase; line-height: 1.2; }
+
+/* Gig bands: horizontal artwork, bottom-left title, lineup tag bottom-right */
+.m.bands { height: min(64vh, 560px); aspect-ratio: 1; background: #14100f; color: #f2ece2; }
+.m .bands-host { position: absolute; left: 5cqw; top: 5cqw; margin: 0; font-size: 2.6cqw; line-height: 1.35; font-weight: 500; text-transform: uppercase; letter-spacing: 0.02em; }
+.m .bands-rule { position: absolute; left: 8cqw; right: 8cqw; top: 48%; height: 1px; background: currentColor; opacity: 0.8; }
+.m .bands-title { position: absolute; left: 5cqw; bottom: 18cqw; margin: 0; font-size: 15cqw; line-height: 0.95; font-weight: 500; letter-spacing: -0.02em; text-transform: uppercase; }
+.m .bands-dj { position: absolute; left: 62cqw; bottom: 26cqw; margin: 0; font-size: 4cqw; font-weight: 600; text-transform: uppercase; }
+.m .bands-date { position: absolute; left: 5cqw; bottom: 5cqw; margin: 0; font-size: 2.6cqw; font-weight: 500; text-transform: uppercase; line-height: 1.3; }
+.m .bands-lineup { position: absolute; right: 5cqw; bottom: 5cqw; margin: 0; font-size: 5.2cqw; font-weight: 600; text-transform: uppercase; text-align: right; line-height: 1.05; }
+
+/* Lineup poster: yellow haze, huge black title, centred artists */
+.m.lineup { height: min(74vh, 720px); aspect-ratio: 3 / 5; background: #e8ec3a; color: #0b0b0b; }
+.m .lineup-presents { position: absolute; top: 9cqw; left: 0; right: 0; margin: 0; text-align: center; font-size: 3.2cqw; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.m .lineup-title { position: absolute; top: 13cqw; left: 0; right: 0; margin: 0; text-align: center; font-size: 13.5cqw; font-weight: 900; text-transform: uppercase; letter-spacing: -0.03em; line-height: 1; }
+.m .lineup-names { position: absolute; top: 33cqw; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 0.4cqw; }
+.m .lineup-names p { margin: 0; font-size: 7.5cqw; font-weight: 800; text-transform: uppercase; line-height: 1.05; }
+.m .lineup-date { position: absolute; bottom: 8cqw; left: 0; right: 0; margin: 0; text-align: center; font-size: 2.8cqw; font-weight: 600; text-transform: uppercase; line-height: 1.4; }
+
+/* Night flyer: red photo, outlined pills, glowing centred title */
+.m.flyer { height: min(74vh, 700px); aspect-ratio: 4 / 5; background: #b00; color: #ffd23f; }
+.m .flyer-top { position: absolute; top: 5cqw; left: 50%; transform: translateX(-50%); margin: 0; white-space: nowrap; font-size: 3cqw; font-weight: 700; text-transform: uppercase; border: 1px solid #ffd23f; border-radius: 999px; padding: 1cqw 3cqw; }
+.m .flyer-chips { position: absolute; top: 34cqw; left: 0; right: 0; display: flex; justify-content: center; gap: 2.5cqw; }
+.m .flyer-chips p { margin: 0; font-size: 2.8cqw; font-weight: 700; text-transform: uppercase; border: 1px solid #ffd23f; border-radius: 999px; padding: 1cqw 2.5cqw; white-space: nowrap; }
+.m .flyer-title { position: absolute; top: 42cqw; left: 0; right: 0; margin: 0; text-align: center; font-size: 12.5cqw; line-height: 0.98; font-weight: 800; text-transform: uppercase; letter-spacing: -0.02em; text-shadow: 0.6cqw 0.3cqw 0 #ff2a2a, -0.4cqw 0 0 #7a00ff; }
+.m .flyer-foot { position: absolute; bottom: 6cqw; left: 0; right: 0; margin: 0; text-align: center; font-size: 3cqw; font-weight: 700; text-transform: uppercase; }
