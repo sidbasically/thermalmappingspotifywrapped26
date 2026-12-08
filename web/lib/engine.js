@@ -17,7 +17,9 @@ export const MOTIONS = {
 
 const UNIFORMS = ["uRes", "uFlow", "uPhase", "uFrame", "uFade", "uMode", "uOffset", "uRot", "uRotWobble", "uScale", "uStretch", "uWarp", "uWarpScale", "uMotion", "uSeed",
   "uCount", "uSpacing", "uSize", "uBend", "uSoft", "uBreakup", "uSmear", "uSmearAngle", "uThresh", "uHeatNoise", "uGain", "uGamma", "uHalo",
-  "uGrain", "uGrainSize", "uVignette", "uBlurGrain", "uBg", "uRamp", "uDraw", "uDrawAmt"]
+  "uGrain", "uGrainSize", "uVignette", "uBlurGrain", "uBg", "uRamp", "uDraw", "uDrawAmt",
+  "uText", "uTextOn", "uTextHalo", "uTextY", "uTextMelt", "uTextCol"]
+const TEXT_W = 1600, TEXT_H = 900 // text layer resolution (16:9; the shader keeps glyph proportions on any frame)
 const DRAW_W = 640, DRAW_H = 360 // pen heat layer resolution
 const hex = (h) => { const n = parseInt(h.replace("#", ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255] }
 const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -102,6 +104,42 @@ export function createEngine(canvas) {
     dctx.putImageData(img, 0, 0)
     drawDirty = true
   }
+  // Text layer: red = sharp glyphs, green = blurred halo (two passes, wide + tight), added with "lighter"
+  const tcan = Object.assign(document.createElement("canvas"), { width: TEXT_W, height: TEXT_H })
+  const tctx = tcan.getContext("2d")
+  const textTex = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, textTex)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  let fontFamily = "system-ui, sans-serif", textDirty = true
+  function drawText() {
+    const t = tctx, str = params.text || ""
+    t.setTransform(1, 0, 0, 1, 0, 0); t.filter = "none"; t.globalCompositeOperation = "source-over"
+    t.fillStyle = "#000"; t.fillRect(0, 0, TEXT_W, TEXT_H)
+    textDirty = true
+    if (!str) return
+    const setFont = (size) => { t.font = `900 ${size}px ${fontFamily}`; if ("letterSpacing" in t) t.letterSpacing = `${params.textTrack * size}px` }
+    let size = params.textSize * TEXT_H
+    setFont(size)
+    // shrink to fit 94% of the width once condensed and slanted
+    const w = t.measureText(str).width * params.textCondense + params.textSlant * size
+    if (w > TEXT_W * 0.94) { size *= TEXT_W * 0.94 / w; setFont(size) }
+    t.textAlign = "center"; t.textBaseline = "middle"
+    t.setTransform(params.textCondense, 0, -params.textSlant, 1, TEXT_W / 2, TEXT_H / 2) // condense + italic shear
+    t.globalCompositeOperation = "lighter"
+    const blur = params.textHaloSize * TEXT_H
+    // ponytail: ctx.filter blur needs Chrome/Edge/Firefox; Safari < 18 draws the halo unblurred
+    for (const [style, b] of [["rgb(0,255,0)", blur], ["rgb(0,255,0)", blur * 0.4], ["rgb(255,0,0)", 0]]) {
+      t.filter = b > 0 ? `blur(${b}px)` : "none"
+      t.fillStyle = style
+      t.fillText(str, 0, 0)
+    }
+    t.filter = "none"; t.globalCompositeOperation = "source-over"
+  }
+  drawText()
+
   const clearDrawing = () => { dctx.fillStyle = "#000"; dctx.fillRect(0, 0, DRAW_W, DRAW_H); drawDirty = true }
   // a figure-eight, drawn only for the Hand Drawn thumbnail
   function sampleDrawing() {
@@ -160,6 +198,20 @@ export function createEngine(canvas) {
       uVignette: "vignette", uBlurGrain: "blurGrain" }
     for (const u in f1) gl.uniform1f(U[u], P[f1[u]])
     gl.uniform3fv(U.uBg, hex(P.bg).map((v) => v / 255))
+    if (P.textOn && textDirty) {
+      gl.bindTexture(gl.TEXTURE_2D, textTex)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tcan)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+      textDirty = false
+    }
+    gl.uniform1f(U.uTextOn, P.textOn ? 1 : 0)
+    gl.uniform1f(U.uTextHalo, P.textHaloHeat)
+    gl.uniform1f(U.uTextY, P.textY)
+    gl.uniform1f(U.uTextMelt, P.textMelt)
+    gl.uniform3fv(U.uTextCol, hex(P.textColor).map((v) => v / 255))
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, textTex)
+    gl.uniform1i(U.uText, 2)
     if (drawDirty) uploadDraw()
     gl.uniform1f(U.uDrawAmt, P.drawAmt)
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, drawTex)
@@ -186,8 +238,10 @@ export function createEngine(canvas) {
   }
   raf = requestAnimationFrame(loop)
 
+  // Text settings are the user's content, so they survive look changes (a look may still switch text on)
   function applyPreset(name) {
-    Object.assign(params, BASE, PRESETS[name])
+    const keepText = Object.fromEntries(Object.entries(params).filter(([k]) => k.startsWith("text")))
+    Object.assign(params, BASE, keepText, PRESETS[name])
     delete params.stops
     stops = PRESETS[name].stops.map(([pos, color]) => ({ pos, color }))
     buildRamp()
@@ -214,14 +268,18 @@ export function createEngine(canvas) {
     // the sample drawing appears only in the Hand Drawn thumbnail; the canvas starts empty
     thumbs() {
       const out = Object.keys(PRESETS).map((name) => {
+        params.textOn = false // only looks that switch text on show it in their thumbnail
         applyPreset(name)
         if (params.mode === "Drawing only") sampleDrawing()
         render(160, 160, 0, 0)
         clearDrawing()
         return { name, url: canvas.toDataURL("image/jpeg", 0.85) }
       })
+      params.textOn = false
       return out
     },
+    /** Redraws the text layer; pass the page's font-family once fonts have loaded. */
+    drawText(family) { if (family) fontFamily = family; drawText() },
     strokeTo,
     penUp() { pen = null },
     clearDrawing,

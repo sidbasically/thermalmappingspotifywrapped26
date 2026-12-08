@@ -36,6 +36,9 @@ const SECTIONS: { title: string; open?: boolean; ctls: Ctl[] }[] = [
     ["heatNoise", "Heat noise", 0, 1, 0.01], ["halo", "Halo fade", 0, 1, 0.01], ["hardness", "Band hardness", 0, 1, 0.01], ["blend", "Contour blend", 0, 1, 0.01]] },
   { title: "Grain", ctls: [["grain", "Amount", 0, 0.3, 0.001], ["grainSize", "Size", 0.5, 5, 0.05], ["blurGrain", "Less on highlights", 0, 1, 0.01], ["vignette", "Vignette", 0, 1, 0.01]] },
 ]
+const TEXT_CTLS: Ctl[] = [["textSize", "Size", 0.1, 0.8, 0.01], ["textSlant", "Slant", -0.5, 0.6, 0.01], ["textCondense", "Condense", 0.4, 1.4, 0.01],
+  ["textTrack", "Letter spacing", -0.15, 0.3, 0.005], ["textHaloSize", "Glow size", 0, 0.2, 0.002], ["textHaloHeat", "Glow heat", 0, 1, 0.01],
+  ["textMelt", "Melt", 0, 3, 0.01], ["textY", "Vertical position", -0.5, 0.5, 0.01]]
 const RAMP_KEYS = new Set(["hardness", "blend"])
 const RESOLUTIONS = ["1280x720", "1920x1080", "3840x2160"]
 const TEMPLATES = ["16:9 canvas", "Poster pair", "Poster", "Story 9:16", "Square post", "Mixtape cover", "Gig bands", "Lineup poster", "Night flyer"] as const
@@ -235,6 +238,7 @@ export function Studio() {
     setThumbs(e.thumbs())
     e.applyPreset("Ember Arcs")
     setEng(e)
+    document.fonts.ready.then(() => e.drawText(getComputedStyle(document.body).fontFamily)) // canvas text in Geist
     return () => e.destroy()
   }, [])
   React.useEffect(() => {
@@ -250,6 +254,7 @@ export function Studio() {
   const set = (k: string, v: unknown) => {
     p[k] = v
     if (RAMP_KEYS.has(k)) eng!.buildRamp()
+    if (k.startsWith("text")) eng!.drawText()
     bump()
   }
   const setStops = (next: { pos: number; color: string }[]) => { eng!.setStops(next); bump() }
@@ -416,6 +421,22 @@ export function Studio() {
                 <Button variant="outline" size="sm" onClick={() => setStops([...eng.stops, { pos: 1, color: "#ffffff" }])}>
                   <PlusIcon data-icon="inline-start" />Add colour stop
                 </Button>
+              </Section>
+
+              <Section title="Text" open={p.textOn}>
+                <Field orientation="horizontal">
+                  <FieldLabel htmlFor="textOn" className="font-normal">Show text</FieldLabel>
+                  <Switch id="textOn" checked={p.textOn} onCheckedChange={(v) => set("textOn", v)} />
+                </Field>
+                <input aria-label="Text" value={p.text} onChange={(e) => set("text", e.target.value)} spellCheck={false}
+                  className="h-8 w-full rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                {TEXT_CTLS.map(([k, label, min, max, step]) => (
+                  <SliderRow key={k} id={k} label={label} min={min} max={max} step={step} value={p[k]} onChange={(v) => set(k, v)} />
+                ))}
+                <Field orientation="horizontal">
+                  <FieldLabel htmlFor="textColor" className="font-normal">Text colour</FieldLabel>
+                  <input id="textColor" type="color" value={p.textColor} onChange={(e) => set("textColor", e.target.value)} className="size-8 cursor-pointer rounded-md border bg-transparent p-0.5" />
+                </Field>
               </Section>
 
               <Section title="Animation" open>

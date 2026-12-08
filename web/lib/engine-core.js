@@ -18,6 +18,9 @@ uniform float uGrain, uGrainSize, uVignette, uBlurGrain;
 uniform vec3 uBg;
 uniform sampler2D uRamp, uDraw;
 uniform float uDrawAmt;
+uniform sampler2D uText;
+uniform float uTextOn, uTextHalo, uTextY, uTextMelt;
+uniform vec3 uTextCol;
 
 float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
 float h1(float n){ return fract(sin(n*91.345+uSeed*13.1)*43758.5453); }
@@ -195,12 +198,14 @@ void main(){
   vec2 uv = gl_FragCoord.xy / uRes;
   vec2 p = (gl_FragCoord.xy - 0.5*uRes) / min(uRes.x, uRes.y) * 2.0; // min() keeps shapes in frame on portrait mockups
   L = vec2(cos(uPhase), sin(uPhase)) * uMotion + uFlow;
+  vec2 pScreen = p; // text ignores the shape's offset/rotation/scale
 
   p -= uOffset;
   p = rot(uRot + sin(uPhase)*uRotWobble) * p;
   p /= uScale;
 
   // domain warp (makes everything feel liquid/thermal)
+  vec2 pPreWarp = p;
   vec2 wq = p*uWarpScale + uSeed;
   p += (vec2(fbm(wq + L), fbm(wq - L.yx + 5.2)) - 0.5) * uWarp;
   p += (vec2(fbm(wq*2.7 + L*1.7 + 11.), fbm(wq*2.7 - L*1.7 + 3.)) - 0.5) * uWarp * 0.45;
@@ -223,8 +228,19 @@ void main(){
   v = clamp((v - uThresh) * uGain, 0., 1.);
   v = pow(v, uGamma);
 
+  // text layer: R = sharp glyphs, G = blurred halo. The halo pulls heat toward one level, so the glow
+  // takes that band's palette colour; the warp offset makes the letters melt with the turbulence.
+  vec2 tt = vec2(0.);
+  if(uTextOn > 0.5){
+    float ax = uRes.x / min(uRes.x, uRes.y);
+    vec2 q = pScreen + (p - pPreWarp) * uTextMelt;
+    tt = texture(uText, vec2(q.x, (q.y - uTextY) * 1.7777778) / (2.0*ax) + 0.5).rg;
+    v = mix(v, uTextHalo, tt.g);
+  }
+
   vec3 col = texture(uRamp, vec2(v, .5)).rgb;
   col = mix(uBg, col, smoothstep(0., max(uHalo, 1e-3), v));
+  col = mix(col, uTextCol, smoothstep(0.3, 0.7, tt.r));
 
   // vignette
   float vig = 1.0 - uVignette*pow(length(uv - .5)*1.35, 2.2);
@@ -262,6 +278,8 @@ const BASE = {
   blend: 0.45, heatNoise: 0.35, speed: 0.25, motionPreset: 'None', motionAmt: 1, flow: 0, flowAngle: 0,
   duration: 6, fps: 30, fade: true, fadeDur: 0.8, gifWidth: 640,
   drawAmt: 1, brushSize: 0.08, brushHeat: 0.15, cooling: 0,
+  textOn: false, text: '2026WRAPPED', textSize: 0.42, textSlant: 0.22, textCondense: 0.78, textTrack: -0.02,
+  textHaloSize: 0.05, textHaloHeat: 0.14, textMelt: 1, textY: 0, textColor: '#141414',
 };
 
 const PRESETS = {
@@ -322,6 +340,12 @@ const PRESETS = {
   'Hand Drawn': {
     mode: 'Drawing only', warp: 0.12, warpScale: 1.8, motion: 0.35, smear: 0.08, thresh: 0.02, gain: 1.2, gamma: 0.9, halo: 0.18, hardness: 0.35,
     stops: [[0.00,'#1e1e1e'],[0.10,'#5a2c2a'],[0.24,'#e2776c'],[0.36,'#ff8a73'],[0.46,'#32d97c'],[0.58,'#4fb4ff'],[0.74,'#a6ecff'],[0.88,'#aaa6ff'],[1.00,'#bdb8ff']],
+  },
+  'Wrapped Aurora': {
+    mode: 'Liquid', spacing: 0.32, size: 1.0, bend: 0.3, soft: 1, breakup: 0, warp: 0.22, warpScale: 0.9, motion: 0.45,
+    thresh: 0.0, gain: 1.0, gamma: 1.0, halo: 0.02, hardness: 0.15, blend: 0.5, bg: '#2a1f73',
+    textOn: true, textHaloHeat: 0.1,
+    stops: [[0.00,'#2a1f73'],[0.14,'#5b4fd6'],[0.28,'#7fb2e8'],[0.42,'#a8d8f0'],[0.56,'#5b8a24'],[0.68,'#7ea436'],[0.80,'#b9d3c9'],[0.92,'#f2c98f'],[1.00,'#ffe0b0']],
   },
   // Looks for the reference-inspired templates
   'Cura Haze': {
