@@ -116,6 +116,8 @@
     --sidebar-ring: oklch(0.556 0 0);
 }
 
+@keyframes shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

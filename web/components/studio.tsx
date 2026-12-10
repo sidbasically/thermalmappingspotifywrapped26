@@ -8,6 +8,7 @@ import { toast } from "sonner"
 
 import { createEngine, MODES, MOTIONS } from "@/lib/engine"
 import { cn } from "@/lib/utils"
+import { Progress, Spinner } from "@/components/spinners"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -176,6 +177,7 @@ function Loader({ ready }: { ready: boolean }) {
       <h1 className="text-4xl font-semibold tracking-tight">
         {[...title].map((c, i) => <span key={i} className="loader-ch inline-block opacity-0 motion-reduce:opacity-100">{c === " " ? " " : c}</span>)}
       </h1>
+      <Spinner label="Warming up the shader…" shimmer colors={["#ff8a73", "#32d97c", "#4fb4ff"]} className="text-muted-foreground" />
       <div className="loader-bar h-0.5 w-60 origin-left scale-x-0 rounded-full bg-[linear-gradient(90deg,#5a2c2a,#ff8a73,#32d97c,#4fb4ff,#bdb8ff)] motion-reduce:scale-x-100" />
     </div>
   )
@@ -303,8 +305,10 @@ export function Studio() {
   async function runExport(kind: "PNG" | "MP4" | "GIF") {
     if (!eng || busy) return
     setBusy(true)
-    const id = toast.loading(`Encoding ${kind}…`)
-    const onProgress = (f: number) => toast.loading(`Encoding ${kind}… ${Math.round(f * 100)}%`, { id })
+    const id = toast.loading(<Spinner label={`Generating ${kind}…`} shimmer />)
+    const t0 = performance.now()
+    const onProgress = (f: number) => toast.loading(
+      <Progress value={f * 100} label={kind} eta={f > 0.02 ? (performance.now() - t0) / f * (1 - f) / 1000 : null} />, { id })
     try {
       const [w, h] = res.split("x").map(Number)
       const blob = kind === "PNG" ? await eng.exportPNG(w, h) : kind === "MP4" ? await eng.exportMP4(w, h, onProgress) : await eng.exportGIF(onProgress)
