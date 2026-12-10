@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import {
-  ChevronDownIcon, DownloadIcon, EraserIcon, Maximize2Icon, PauseIcon, PenLineIcon, PlayIcon, PlusIcon, ShuffleIcon, SparkleIcon, XIcon,
+  BookOpenIcon, ChevronDownIcon, DownloadIcon, EraserIcon, Maximize2Icon, PauseIcon, PenLineIcon, PlayIcon, PlusIcon, ShuffleIcon, SparkleIcon, XIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Separator } from "@/components/ui/separator"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
-import { Toggle } from "@/components/ui/toggle"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 type Engine = NonNullable<ReturnType<typeof createEngine>>
@@ -200,6 +200,23 @@ function Section({ title, open: initial = false, children }: { title: string; op
   )
 }
 
+function RailIcon({ label, active, onClick, href, children }: {
+  label: string; active?: boolean; onClick?: () => void; href?: string; children: React.ReactNode
+}) {
+  const cls = cn("flex size-10 items-center justify-center rounded-full transition-colors [&_svg:not([class*='size-'])]:size-5",
+    onClick || href ? "hover:bg-white/10" : "", active && "bg-white/15")
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {href ? <a href={href} target="_blank" rel="noreferrer" aria-label={label} className={cls}>{children}</a>
+          : onClick ? <button type="button" aria-label={label} aria-pressed={active} onClick={onClick} className={cls}>{children}</button>
+          : <span aria-label={label} className={cls}>{children}</span>}
+      </TooltipTrigger>
+      <TooltipContent side="right" sideOffset={6}>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 function SliderRow({ id, label, min, max, step, value, onChange }: {
   id: string; label: string; min: number; max: number; step: number; value: number; onChange: (v: number) => void
 }) {
@@ -302,29 +319,25 @@ export function Studio() {
   }
 
   return (
-    <div className="flex h-svh flex-col bg-background text-foreground">
+    <div className="flex h-svh bg-black p-2 pl-0 text-foreground">
       <Loader ready={!!eng || failed} />
 
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-        <SparkleIcon className="size-5" />
-        <span className="text-sm font-semibold">Thermal Grain Studio</span>
-        <span className="text-muted-foreground">/</span>
-        <span className="text-sm text-muted-foreground">{look}</span>
-        <span className="rounded border px-1.5 py-px font-mono text-[10px] tracking-wide text-muted-foreground">BETA</span>
-        <div className="ml-auto flex items-center gap-2">
-          <Toggle variant="outline" size="sm" pressed={penOn} onPressedChange={setPenOn} aria-label="Pen tool: draw heat">
-            <PenLineIcon data-icon="inline-start" />Pen
-          </Toggle>
-          <Button variant="outline" size="sm" onClick={() => eng?.clearDrawing()}>
-            <EraserIcon data-icon="inline-start" />Clear
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => { eng?.randomize(); bump() }}>
-            <ShuffleIcon data-icon="inline-start" />Randomize
-          </Button>
-        </div>
-      </header>
+      {/* Icon rail: tools up top, links at the bottom; the active tool sits in a round pill */}
+      <nav className="flex w-16 shrink-0 flex-col items-center gap-2 py-3 text-white">
+        <RailIcon label={`Thermal Grain Studio · ${look}`}><SparkleIcon className="size-6" /></RailIcon>
+        <div className="h-3" />
+        <RailIcon label="Pen: draw heat" active={penOn} onClick={() => setPenOn(!penOn)}><PenLineIcon /></RailIcon>
+        <RailIcon label="Clear drawing" onClick={() => eng?.clearDrawing()}><EraserIcon /></RailIcon>
+        <RailIcon label="Randomize" onClick={() => { eng?.randomize(); bump() }}><ShuffleIcon /></RailIcon>
+        <RailIcon label={paused ? "Play" : "Pause"} onClick={togglePause}>{paused ? <PlayIcon /> : <PauseIcon />}</RailIcon>
+        <RailIcon label="Download image" onClick={() => runExport("PNG")}><DownloadIcon /></RailIcon>
+        <div className="mt-auto" />
+        <RailIcon label="Source on GitHub" href="https://github.com/sidbasically/thermalmappingspotifywrapped26"><BookOpenIcon /></RailIcon>
+        <RailIcon label="Fullscreen" onClick={() => stageRef.current?.requestFullscreen?.()}><Maximize2Icon /></RailIcon>
+        <span aria-hidden className="mt-1 size-7 rounded-full bg-[conic-gradient(from_200deg,#ff4d6d,#ffb84d,#7ee0a1,#5b8cff,#c84dff,#ff4d6d)]" />
+      </nav>
 
-      <div className="flex min-h-0 flex-1 max-md:flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[28px] border border-white/10 bg-background max-md:flex-col">
         <div className="flex min-w-0 flex-1 flex-col">
           <main
             ref={stageRef}
